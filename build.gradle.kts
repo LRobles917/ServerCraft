@@ -115,6 +115,8 @@ abstract class PackageInstallerTask : DefaultTask() {
         execOperations.exec {
             executable = jpackageBinary.path
             args(getCommonArguments(outputDirectory) + getPlatformArguments())
+            // ./gradlew packageInstaller --info shows what WiX, rpmbuild and dpkg say.
+            if (logger.isInfoEnabled) args("--verbose")
         }
         val builtInstaller = outputDirectory.listFiles().orEmpty()
             .singleOrNull { it.extension == installerType.get() }
@@ -142,7 +144,8 @@ abstract class PackageInstallerTask : DefaultTask() {
             "--win-per-user-install",
             // Not jpackage's default, %LOCALAPPDATA%\ServerCraft: that folder holds the download
             // cache (AppPathsService), and the uninstaller deletes the whole install folder.
-            "--install-dir", "Programs\\ServerCraft",
+            // One level only: WiX refuses a per-user package that makes a parent folder too.
+            "--install-dir", "ServerCraftApp",
             "--win-menu",
             "--win-shortcut",
             // Never change this: it is how a newer installer finds and replaces an older one.

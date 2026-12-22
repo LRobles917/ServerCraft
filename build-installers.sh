@@ -70,7 +70,9 @@ mkdir -p "$DIST_DIRECTORY"
 rm -f "$DIST_DIRECTORY"/ServerCraft-*.msi "$DIST_DIRECTORY"/ServerCraft-*.rpm \
     "$DIST_DIRECTORY"/ServerCraft-*.deb "$DIST_DIRECTORY"/ServerCraft-*.dmg
 find "$DOWNLOAD_DIRECTORY" -type f -name 'ServerCraft-*' -exec mv {} "$DIST_DIRECTORY/" \;
+# The repo is private, so the friend who hosts gets the guides along with the installer.
 cp "$PROJECT_DIRECTORY/docs/hosting.md" "$DIST_DIRECTORY/HOSTING.md"
+cp "$PROJECT_DIRECTORY/docs/joining.md" "$DIST_DIRECTORY/JOINING.md"
 if command -v sha256sum >/dev/null 2>&1; then
     CHECKSUM_COMMAND="sha256sum"
 else

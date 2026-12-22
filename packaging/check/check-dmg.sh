@@ -18,7 +18,8 @@ codesign --verify --deep "$APPLICATION" || echo "warning: the app's signature do
 
 "$CHECK_DIRECTORY/check-installed-app.sh" "$APPLICATION/Contents/MacOS/ServerCraft"
 
-open -n "$APPLICATION"
+# "open" hands its own environment on, so it gets an empty one, as from Finder.
+env -i HOME="$HOME" USER="$(id -un)" /usr/bin/open -n "$APPLICATION"
 sleep 10
 APPLICATION_PROCESS=$(pgrep -f "$APPLICATION/Contents/MacOS/ServerCraft" | head -n 1)
 [ -n "$APPLICATION_PROCESS" ] || { echo "FAILED: the app did not stay open" >&2; exit 1; }

@@ -10,7 +10,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$InstallDirectory = Join-Path $env:LOCALAPPDATA 'Programs\ServerCraft'
+$InstallDirectory = Join-Path $env:LOCALAPPDATA 'ServerCraftApp'
 $WindowLauncher = Join-Path $InstallDirectory 'ServerCraft.exe'
 $ConsoleLauncher = Join-Path $InstallDirectory 'ServerCraft-headless.exe'
 $SettingsDirectory = Join-Path $env:APPDATA 'ServerCraft'

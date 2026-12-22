@@ -16,8 +16,8 @@ app.
 **Status (2026-12-22): #1 (spike), #2 (launcher scaffold), #3 (pack profile +
 instance reading), #4 (settings + Compose generation), #5 (the window: setup and
 server screens), #10 (the RAM control) and #8 (friends over the internet: playit.gg
-tunnel, joining guide, start at boot) done.** The work items are
-GitHub issues #1–#11 in `LRobles917/ServerCraft` (private). The repo root is the Gradle
+tunnel, joining guide, start at boot) and #19 (installers) done.** The work items are
+GitHub issues #1–#11 and #19 in `LRobles917/ServerCraft` (private). The repo root is the Gradle
 project: `./servercraft.sh` opens the window, or runs `--headless
 <up|down|status|logs|backup>` (backup arrives with #6); core types live in
 `io.github.lrobles917.servercraft.core`,
@@ -29,7 +29,7 @@ server-files downloader in `download`, container-runtime detection in `runtime`,
 container commands, preflight, whitelist sync and the voice chat address in `server`,
 start on its own per OS in `boot`, the theme preference in `theme`, and the window
 plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
-`docs/joining.md`. Next up: #6 (backups), #7 (pack updates), #11 (Windows and macOS).
+`docs/joining.md`, the host's is `docs/hosting.md`. Next up: #6 (backups), #7 (pack updates), #11 (Windows and macOS).
 
 ## Decisions so far
 
@@ -94,6 +94,20 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   owned by the container user). Linux clients on 1.18.2 need
   `-Djava.net.preferIPv4Stack=true`, because Netty epoll fails on IPv6. Friends install
   the official pack plus Carry On and Armor Auto Swap by hand (`docs/joining.md`).
+- **Installers (decided in #19):** `./build-installers.sh` fills `dist/` (gitignored) with
+  the `.msi`, `.rpm`, `.deb` and `.dmg`, both guides and `SHA256SUMS`. GitHub Actions
+  (`installers.yml`) builds each on its own OS, because jpackage can't build for another
+  one, then installs, opens and uninstalls it (`packaging/check`). On a PR the Mac job
+  needs the `mac-installer` label. `./gradlew packageInstaller` builds this OS's alone.
+  They are always built from **Temurin 25**: Fedora's JDK links its config and
+  certificates into `/etc`. The version stays at 1.0.0 or above (jpackage refuses a Mac
+  version starting with 0), and `--win-upgrade-uuid` never changes, or updates stop
+  replacing the old version. Windows installs to `%LOCALAPPDATA%\ServerCraftApp`:
+  uninstalling deletes the whole install folder, and `%LOCALAPPDATA%\ServerCraft` holds
+  the cache. The installers are unsigned.
+- **Entry point (#19):** `ServerCraftMain`, which must never extend JavaFX's
+  `Application`: Java would start JavaFX before `main`, and `--headless` would fail with
+  no display, such as at boot before login.
 - **Start on its own (decided in #8):** a *Start when this PC boots* switch in the server
   screen (`BootStartService`). On Linux it is the systemd user unit `servercraft.service`:
   oneshot with RemainAfterExit, `ExecStart=servercraft.sh --headless up`, `ExecStop=…
@@ -104,7 +118,8 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   and are untested until #11. The bootstrap scripts export `SERVERCRAFT_LAUNCHER` so the
   app knows what to run. Headless `up` waits for the console (up to 10 minutes), then
   syncs the whitelist and operators; a sync that can't run is a warning, not a failed
-  start. Verified 2026-12-22: the server and tunnel came back after a reboot.
+  start. Verified 2026-12-22: the server and tunnel came back after a reboot (once logged in;
+  starting before login works since #19).
 - **Memory (#10):** a value the owner sees and can change before every launch. By default
   it is suggested from free RAM: `MemAvailable` minus 3 GB, rounded down and clamped to
   4–12 GB. Every Start (window or headless) re-reads free RAM and rewrites `compose.yaml`

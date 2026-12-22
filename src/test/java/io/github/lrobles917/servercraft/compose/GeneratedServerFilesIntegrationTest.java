@@ -90,6 +90,9 @@ class GeneratedServerFilesIntegrationTest {
             throws IOException {
         final Path targetEnvFile = generationDirectory.resolve(".env");
         final Path repositoryEnvFile = Path.of(".env");
+        if (!Files.exists(repositoryEnvFile) && !Files.exists(targetEnvFile)) {
+            return; // A fresh checkout, such as on GitHub, has no key to boot with.
+        }
         if (Files.isRegularFile(repositoryEnvFile) && !Files.exists(targetEnvFile)) {
             final String apiKey = readCurseForgeApiKey(repositoryEnvFile);
             if (!apiKey.isBlank()) {
