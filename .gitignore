@@ -1,0 +1,24 @@
+# Secrets: CurseForge API key, RCON password
+.env
+*.env
+!example.env
+
+# Server runtime state
+data/
+backups/
+
+# Build output
+.gradle/
+build/
+out/
+*.class
+
+# Logs
+*.log
+logs/
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
