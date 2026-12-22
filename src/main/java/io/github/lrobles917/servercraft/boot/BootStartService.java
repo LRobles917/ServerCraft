@@ -47,6 +47,12 @@ public final class BootStartService implements Service {
     /** The system property jpackage sets to the packaged app's binary (#11). */
     public static final String PACKAGED_APP_PATH_PROPERTY = "jpackage.app-path";
 
+    /**
+     * The installed Windows app's launcher with a console, next to {@code ServerCraft.exe}.
+     * The main launcher has none, so what {@code --headless} prints would be lost.
+     */
+    public static final String WINDOWS_CONSOLE_LAUNCHER_NAME = "ServerCraft-headless.exe";
+
     private static final Duration COMMAND_TIMEOUT = Duration.ofSeconds(30);
     private static final String BOOT_LOG_FILE_NAME = "start-on-its-own.log";
 
@@ -106,7 +112,7 @@ public final class BootStartService implements Service {
 
     /**
      * Finds what opened ServerCraft. The bootstrap script's path comes first, then the
-     * packaged app's binary.
+     * packaged app's binary, or the {@value #WINDOWS_CONSOLE_LAUNCHER_NAME} beside it.
      *
      * @param environment     the process environment
      * @param packagedAppPath the {@value #PACKAGED_APP_PATH_PROPERTY} property, or blank
@@ -122,13 +128,19 @@ public final class BootStartService implements Service {
             try {
                 final Path candidatePath = Path.of(candidate);
                 if (candidatePath.isAbsolute() && Files.isRegularFile(candidatePath)) {
-                    return Optional.of(candidatePath.normalize());
+                    return Optional.of(preferConsoleLauncher(candidatePath.normalize()));
                 }
             } catch (final RuntimeException unusablePath) {
                 // An odd value is simply not a launcher; try the next one.
             }
         }
         return Optional.empty();
+    }
+
+    /** Only the Windows installer ships the console launcher, so no OS check is needed. */
+    private static Path preferConsoleLauncher(final Path launcher) {
+        final Path consoleLauncher = launcher.resolveSibling(WINDOWS_CONSOLE_LAUNCHER_NAME);
+        return Files.isRegularFile(consoleLauncher) ? consoleLauncher : launcher;
     }
 
     /**

@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 class ServerCraftCodeRulesTest {
 
     private static final Set<String> UI_CLASS_FILES =
-            Set.of("ServerCraftApplication.java", "Screen.java", "ErrorReporter.java",
+            Set.of("ServerCraftMain.java", "ServerCraftApplication.java", "Screen.java", "ErrorReporter.java",
                     "ScreenNavigator.java", "ThemeSwitcher.java", "MemoryControl.java");
 
     private static List<Path> getMainSourceFiles() throws IOException {
@@ -46,6 +46,12 @@ class ServerCraftCodeRulesTest {
                 .toList();
         assertEquals(List.of(), violatingFiles,
                 "these classes must not import JavaFX (move the UI part into a Screen)");
+    }
+
+    /** Java starts JavaFX before main when the main class is the Application, which fails with no display. */
+    @Test
+    void theEntryPointIsNotAJavaFxApplication() {
+        assertFalse(javafx.application.Application.class.isAssignableFrom(ServerCraftMain.class));
     }
 
     @Test

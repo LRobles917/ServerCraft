@@ -1,0 +1,149 @@
+# Builds each installer on its own OS (jpackage can't build for another one), installs it,
+# checks it, and keeps it for build-installers.sh to download into dist/.
+name: Installers
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+    paths:
+      - .github/workflows/installers.yml
+      - packaging/**
+      - build.gradle.kts
+      - settings.gradle.kts
+      - gradle/**
+      - src/main/java/module-info.java
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The free plan stores 500 MB in all, so installers are only kept long enough to download.
+  RETENTION_DAYS: 3
+
+jobs:
+  rpm:
+    name: Linux .rpm
+    runs-on: ubuntu-24.04
+    # Built on Fedora, so the package asks for Fedora's own library packages.
+    container: registry.fedoraproject.org/fedora:45
+    timeout-minutes: 20
+    steps:
+      - run: dnf -yq install git tar gzip findutils rpm-build gtk3 libXtst libXxf86vm alsa-lib
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 25 }
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew packageInstaller -PinstallerType=rpm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-rpm
+          path: dist/*.rpm
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ env.RETENTION_DAYS }}
+
+  deb:
+    name: Linux .deb and unit tests
+    # The oldest Ubuntu available: newer ones rename the libraries, and a package that
+    # asks for the new names doesn't install on older Ubuntu and Debian.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 25 }
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew test
+      - run: ./gradlew packageInstaller -PinstallerType=deb
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-deb
+          path: dist/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ env.RETENTION_DAYS }}
+
+  check-linux:
+    name: Check on ${{ matrix.image }}
+    needs: [rpm, deb]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "registry.fedoraproject.org/fedora:45", type: rpm }
+          - { image: "docker.io/library/ubuntu:22.04", type: deb }
+          - { image: "docker.io/library/ubuntu:26.04", type: deb }
+          - { image: "docker.io/library/debian:12", type: deb }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: "installer-${{ matrix.type }}", path: dist }
+      - run: packaging/check/check-in-container.sh "${{ matrix.image }}" dist/*.${{ matrix.type }}
+
+  windows:
+    name: Windows .msi
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 25 }
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew packageInstaller
+      # A second, newer installer, only to check that an update replaces the first one.
+      - run: |
+          New-Item -ItemType Directory release | Out-Null
+          Move-Item dist/*.msi release/
+          ./gradlew packageInstaller "-PinstallerVersion=99.0.0"
+      - run: >
+          ./packaging/check/Test-Installer.ps1
+          -Installer (Get-Item release/*.msi).FullName
+          -UpdateInstaller (Get-Item dist/*.msi).FullName
+          -ScreenshotFile "$env:RUNNER_TEMP/window.png"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-screenshot
+          path: ${{ runner.temp }}/window.png
+          if-no-files-found: ignore
+          retention-days: ${{ env.RETENTION_DAYS }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-msi
+          path: release/*.msi
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ env.RETENTION_DAYS }}
+      # Not blocking yet: what this finds belongs to #11.
+      - run: ./gradlew test
+        if: always()
+        continue-on-error: true
+
+  macos:
+    name: macOS .dmg (untested on a real Mac)
+    # Mac time costs about ten times Linux time, so pull requests ask for it with a label.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'mac-installer')
+    runs-on: macos-26
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 25 }
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew packageInstaller
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-dmg
+          path: dist/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ env.RETENTION_DAYS }}
+      - run: packaging/check/check-dmg.sh dist/*.dmg

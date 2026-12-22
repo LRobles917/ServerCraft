@@ -7,6 +7,9 @@
 data/
 backups/
 
+# Installers (build-installers.sh fills it)
+dist/
+
 # Build output
 .gradle/
 build/

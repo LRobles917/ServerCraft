@@ -2,13 +2,11 @@ package io.github.lrobles917.servercraft;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 
 import io.github.lrobles917.servercraft.core.BackgroundTaskRunner;
 import io.github.lrobles917.servercraft.core.ErrorLogWriter;
 import io.github.lrobles917.servercraft.core.ErrorReporter;
 import io.github.lrobles917.servercraft.core.OperationResult;
-import io.github.lrobles917.servercraft.headless.HeadlessMain;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.screens.server.ServerScreen;
 import io.github.lrobles917.servercraft.screens.setup.SetupScreen;
@@ -20,13 +18,12 @@ import javafx.application.Platform;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
+import javafx.scene.image.Image;
 import javafx.stage.Stage;
 
 /**
- * Entry point: with {@code --headless <command>} it runs the same services without a
- * window (for starting on boot, #8); otherwise it opens the launcher window. Error
- * handling is installed first, so anything unexpected becomes a dialog plus a log
- * entry, never a dead window.
+ * The launcher window, opened by {@link ServerCraftMain}. Error handling is installed
+ * first, so anything unexpected becomes a dialog plus a log entry, never a dead window.
  *
  * <p>On first run (no {@code server.json}) the window opens on the setup screen; after
  * setup it opens on the server screen, whose Settings button returns to setup.
@@ -40,21 +37,12 @@ public final class ServerCraftApplication extends Application {
     /** Room left around the window when the screen is smaller than the preferred size. */
     private static final double SCREEN_MARGIN = 24;
     private static final String STYLESHEET_RESOURCE = "servercraft.css";
+    /** Copied from {@code packaging/icon} by the build. */
+    private static final String ICON_RESOURCE = "servercraft.png";
 
     private BackgroundTaskRunner backgroundTaskRunner;
     private ServerScreen serverScreen;
     private ThemeSwitcher themeSwitcher;
-
-    public static void main(final String[] commandLineArguments) {
-        final List<String> arguments = List.of(commandLineArguments);
-        if (!arguments.isEmpty() && arguments.getFirst().equals("--headless")) {
-            System.exit(HeadlessMain.run(
-                    arguments.subList(1, arguments.size()),
-                    AppPathsService.forCurrentSystem(),
-                    System.out));
-        }
-        launch(commandLineArguments);
-    }
 
     @Override
     public void start(final Stage primaryStage) {
@@ -99,6 +87,7 @@ public final class ServerCraftApplication extends Application {
         final double windowHeight = Math.min(WINDOW_HEIGHT, usableScreenArea.getHeight() - SCREEN_MARGIN);
         final Scene launcherScene = new Scene(screenNavigator.getRootNode(), windowWidth, windowHeight);
         primaryStage.setTitle(WINDOW_TITLE);
+        primaryStage.getIcons().add(new Image(getClass().getResource(ICON_RESOURCE).toExternalForm()));
         primaryStage.setMinWidth(640);
         primaryStage.setMinHeight(480);
         primaryStage.setScene(launcherScene);
