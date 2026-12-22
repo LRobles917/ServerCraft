@@ -54,4 +54,9 @@ if [ "${1:-}" = "--install-menu-entry" ]; then
     exit 0
 fi
 
+# The app runs this same script when it starts the server at boot ("Start when this
+# PC boots" in the server screen), so tell it where the script is.
+SERVERCRAFT_LAUNCHER="$SCRIPT_DIRECTORY/servercraft.sh"
+export SERVERCRAFT_LAUNCHER
+
 exec "$APPLICATION_SCRIPT" "$@"

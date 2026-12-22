@@ -33,5 +33,9 @@ if not exist "%APPLICATION_SCRIPT%" (
     if errorlevel 1 exit /b 1
 )
 
+rem The app runs this same script when it starts the server at login ("Start when I
+rem log in" in the server screen), so tell it where the script is.
+set "SERVERCRAFT_LAUNCHER=%~f0"
+
 call "%APPLICATION_SCRIPT%" %*
 exit /b %ERRORLEVEL%

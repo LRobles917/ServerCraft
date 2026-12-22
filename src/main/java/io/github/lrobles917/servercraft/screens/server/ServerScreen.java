@@ -7,6 +7,9 @@ import java.util.OptionalInt;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import io.github.lrobles917.servercraft.boot.BootPlatform;
+import io.github.lrobles917.servercraft.boot.BootStartService;
+import io.github.lrobles917.servercraft.boot.BootStartState;
 import io.github.lrobles917.servercraft.compose.ComposeWriterService;
 import io.github.lrobles917.servercraft.compose.EnvFileService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
@@ -50,9 +53,11 @@ import javafx.scene.Parent;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.HBox;
@@ -64,7 +69,8 @@ import javafx.util.Duration;
 /**
  * The server screen: status, players and memory, the address friends join at with a
  * Copy button and the playit.gg tunnel's state (#8), the RAM control (#10, see
- * {@link MemoryControl}), Start, Stop and Restart, a live log pane that follows the
+ * {@link MemoryControl}), Start, Stop and Restart, the "Start when this PC boots"
+ * switch (#8, see {@link BootStartService}), a live log pane that follows the
  * container log, and a console line that talks over RCON. Every container call runs off
  * the UI thread; a failure becomes a dialog plus a log entry, and a preflight warning
  * asks for a confirmation instead of stopping Start (#10).
@@ -96,6 +102,8 @@ public final class ServerScreen extends Screen {
     private final PlayitKeyFileService playitKeyFileService = new PlayitKeyFileService();
     private final HostPaths hostPaths;
     private final MemoryControl memoryControl;
+    private final BootStartService bootStartService;
+    private final CheckBox bootStartCheckBox;
 
     private final Label statusLabel = new Label("checking\u2026");
     private final Label playersLabel = new Label("-");
@@ -144,6 +152,8 @@ public final class ServerScreen extends Screen {
                         appPaths.getConfigDirectory().resolve("server.json"), memoryService, System.getenv()),
                 backgroundTaskRunner,
                 errorReporter);
+        this.bootStartService = BootStartService.forCurrentSystem(appPaths.getLogDirectory(), commandRunner);
+        this.bootStartCheckBox = new CheckBox(bootStartService.getPlatform().getSwitchLabel());
     }
 
     @Override
@@ -179,7 +189,12 @@ public final class ServerScreen extends Screen {
         final HBox statusRow = new HBox(8, playersHeading, playersLabel,
                 createRowGap(), memoryHeading, memoryLabel);
         statusRow.getStyleClass().add("server-row");
-        final HBox controlRow = new HBox(10, startButton, stopButton, restartButton);
+        bootStartCheckBox.setOnAction(ignoredEvent -> changeBootStart());
+        bootStartCheckBox.setDisable(true);
+        final Region controlSpacer = new Region();
+        HBox.setHgrow(controlSpacer, Priority.ALWAYS);
+        final HBox controlRow = new HBox(10, startButton, stopButton, restartButton, controlSpacer,
+                bootStartCheckBox);
         controlRow.getStyleClass().add("server-row");
         final Label shareHeading = new Label("Friends join at:");
         shareHeading.getStyleClass().add("server-label");
@@ -234,7 +249,56 @@ public final class ServerScreen extends Screen {
         whitelistAppliedForThisRun = false;
         lastSeenState = ServerRuntimeState.STOPPED;
         refreshShareAddress();
+        refreshBootStartState();
         refreshRuntime();
+    }
+
+    /**
+     * Shows whether the server starts on its own. It can always be turned off once on,
+     * but only turned on when ServerCraft knows its launcher.
+     */
+    private void refreshBootStartState() {
+        backgroundTaskRunner.runInBackground(
+                () -> runSafely(bootStartService::readBootStartState), stateResult -> {
+                    if (stateResult.isFailure()) {
+                        bootStartCheckBox.setDisable(true);
+                        bootStartCheckBox.setTooltip(new Tooltip(stateResult.getError().getErrorMessage()));
+                        return;
+                    }
+                    showBootStartState(stateResult.getValue());
+                });
+    }
+
+    private void showBootStartState(final BootStartState state) {
+        bootStartCheckBox.setSelected(state.isEnabled());
+        bootStartCheckBox.setDisable(!state.isAvailable() && !state.isEnabled());
+        final String startMoment = bootStartService.getPlatform() == BootPlatform.LINUX
+                ? "when this PC boots, before anyone logs in"
+                : "when you log in";
+        bootStartCheckBox.setTooltip(new Tooltip(state.isAvailable() || state.isEnabled()
+                ? "Starts the server and its playit.gg tunnel " + startMoment
+                        + ", then syncs the whitelist. Stop here still stops it; this switch only"
+                        + " decides whether it comes back on its own."
+                : state.unavailableReason()));
+    }
+
+    /**
+     * The user flipped the switch: put the entry in place or take it away off the UI
+     * thread, and put the box back if that failed.
+     */
+    private void changeBootStart() {
+        final boolean isTurningOn = bootStartCheckBox.isSelected();
+        bootStartCheckBox.setDisable(true);
+        backgroundTaskRunner.runInBackground(() -> runSafely(() -> isTurningOn
+                ? bootStartService.enableBootStart()
+                : bootStartService.disableBootStart()), changeResult -> {
+                    if (changeResult.isFailure()) {
+                        errorReporter.reportError(changeResult.getError());
+                    } else {
+                        appendToLog("[ServerCraft] " + changeResult.getValue());
+                    }
+                    refreshBootStartState();
+                });
     }
 
     /**

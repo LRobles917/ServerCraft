@@ -101,6 +101,12 @@ Before friends join:
 - Keep the server running while they play. The server screen shows
   **✓ playit.gg tunnel running** when the tunnel is up; if it says it isn't, press Stop,
   then Start.
+- To have it come back after a restart, tick **Start when this PC boots** beside the
+  Start button. The server and tunnel then start at boot, before anyone logs in, and the
+  whitelist is synced once the console answers. Stop still stops it; the box only decides
+  whether it comes back on its own. On Linux the output is in
+  `journalctl --user -u servercraft`. On Windows and macOS the box reads
+  **Start when I log in**, and it starts at login instead.
 
 Setting up playit.gg, once per host:
 

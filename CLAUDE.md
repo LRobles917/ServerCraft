@@ -15,7 +15,8 @@ app.
 
 **Status (2026-12-22): #1 (spike), #2 (launcher scaffold), #3 (pack profile +
 instance reading), #4 (settings + Compose generation), #5 (the window: setup and
-server screens) and #10 (the RAM control) done.** The work items are
+server screens), #10 (the RAM control) and #8 (friends over the internet: playit.gg
+tunnel, joining guide, start at boot) done.** The work items are
 GitHub issues #1–#11 in `LRobles917/ServerCraft` (private). The repo root is the Gradle
 project: `./servercraft.sh` opens the window, or runs `--headless
 <up|down|status|logs|backup>` (backup arrives with #6); core types live in
@@ -25,9 +26,10 @@ per-OS paths in `paths`, the headless entry point in `headless`, each screen in
 `pack`, the CurseForge instance reader in `instance`, a minimal JSON parser in `json`, the
 settings model and the RAM rules in `settings`, the Compose/env writers in `compose`, the
 server-files downloader in `download`, container-runtime detection in `runtime`, the
-container commands, preflight and whitelist sync in `server`, the theme preference in
-`theme`, and the window plumbing (screen navigator, theme switcher) in `ui`. Next up:
-#8 (friends over the internet).
+container commands, preflight, whitelist sync and the voice chat address in `server`,
+start on its own per OS in `boot`, the theme preference in `theme`, and the window
+plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
+`docs/joining.md`. Next up: #6 (backups), #7 (pack updates), #11 (Windows and macOS).
 
 ## Decisions so far
 
@@ -78,6 +80,31 @@ container commands, preflight and whitelist sync in `server`, the theme preferen
   hosts the same server (#3).
 - **Players:** friends over the internet, so the server is whitelisted, in online mode,
   and never publishes RCON. See #8.
+- **Reach (decided in #8): a playit.gg tunnel**, no router port forward and no firewall
+  change. The agent runs in the same `compose.yaml` whenever a key is stored. A holder
+  container `network` (alpine) owns the network namespace and the published ports;
+  `minecraft` and `playit` join it with `network_mode: "service:network"`, so either can
+  restart alone. Start runs `up -d --remove-orphans`, so removing the key also removes
+  the agent. The agent's secret key is `<data>/playit-secret-key` (mode 600, never
+  printed), mounted read-only and read through `SECRET_KEY_FILE`. The tunnels'
+  local address is `127.0.0.1` with the container ports 25565/tcp and 24454/udp.
+  playit routes on the hostname in the handshake, so friends type the name, never an IP.
+  Every Start rewrites Simple Voice Chat's `voice_host` to the voice tunnel's resolved
+  **IPv4**:port (`VoiceChatAddressService`, through `podman unshare` when the file is
+  owned by the container user). Linux clients on 1.18.2 need
+  `-Djava.net.preferIPv4Stack=true`, because Netty epoll fails on IPv6. Friends install
+  the official pack plus Carry On and Armor Auto Swap by hand (`docs/joining.md`).
+- **Start on its own (decided in #8):** a *Start when this PC boots* switch in the server
+  screen (`BootStartService`). On Linux it is the systemd user unit `servercraft.service`:
+  oneshot with RemainAfterExit, `ExecStart=servercraft.sh --headless up`, `ExecStop=…
+  down` (so a shutdown saves the world), `Restart=on-failure` every 60 s, at most 10 an
+  hour. Linger is turned on too, so it starts before login, and turned back off only if
+  ServerCraft turned it on. On macOS it is a LaunchAgent and on Windows a script in the
+  Startup folder (Task Scheduler's logon trigger needs admin rights); both start at login
+  and are untested until #11. The bootstrap scripts export `SERVERCRAFT_LAUNCHER` so the
+  app knows what to run. Headless `up` waits for the console (up to 10 minutes), then
+  syncs the whitelist and operators; a sync that can't run is a warning, not a failed
+  start. Verified 2026-12-22: the server and tunnel came back after a reboot.
 - **Memory (#10):** a value the owner sees and can change before every launch. By default
   it is suggested from free RAM: `MemAvailable` minus 3 GB, rounded down and clamped to
   4–12 GB. Every Start (window or headless) re-reads free RAM and rewrites `compose.yaml`
