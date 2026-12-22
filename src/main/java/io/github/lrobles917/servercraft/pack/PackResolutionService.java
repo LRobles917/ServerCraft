@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
@@ -84,5 +85,22 @@ public final class PackResolutionService implements Service {
                 target.add(addition);
             }
         }
+    }
+
+    /**
+     * @param unknownMods added mods no side list mentions
+     * @return the error that asks the owner to classify them, never a guess
+     */
+    public static UserFacingError createUnknownModsError(final List<ModReference> unknownMods) {
+        final String unknownNames = unknownMods.stream()
+                .map(unknownMod -> unknownMod.displayName() + " (" + unknownMod.projectId() + ")")
+                .collect(Collectors.joining(", "));
+        return new UserFacingError(
+                "Mods need classifying",
+                "These added mods are in no side list, so ServerCraft cannot tell"
+                        + " whether friends need them too: " + unknownNames + ".",
+                "",
+                "Add them to mod-sides.json in ServerCraft's config folder"
+                        + " (\"both\", \"client\", \"server\" or \"shaderpack\"), then save again.");
     }
 }

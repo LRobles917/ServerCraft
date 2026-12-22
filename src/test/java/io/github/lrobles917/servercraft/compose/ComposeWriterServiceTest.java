@@ -15,6 +15,7 @@ import io.github.lrobles917.servercraft.pack.ModReference;
 import io.github.lrobles917.servercraft.pack.PackProfile;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
+import io.github.lrobles917.servercraft.settings.MemorySource;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.WorldType;
 import org.junit.jupiter.api.Test;
@@ -47,7 +48,7 @@ class ComposeWriterServiceTest {
                 .generateComposeYaml(
                         ServerSettings.defaultSettings(),
                         builtInPack(),
-                        new MemoryAllocation(8, "suggested from 11.2 GB free"),
+                        new MemoryAllocation(8, "suggested from 11.2 GB free", MemorySource.SUGGESTED),
                         LINUX_PATHS);
 
         assertTrue(yamlResult.isSuccess());
@@ -101,7 +102,7 @@ class ComposeWriterServiceTest {
                 .generateComposeYaml(
                         ServerSettings.defaultSettings(),
                         builtInPack(),
-                        new MemoryAllocation(8, "set in the settings"),
+                        new MemoryAllocation(8, "set in the settings", MemorySource.SETTINGS),
                         LINUX_PATHS);
 
         assertTrue(yamlResult.isSuccess());
@@ -122,7 +123,7 @@ class ComposeWriterServiceTest {
                 .generateComposeYaml(
                         customSettings,
                         builtInPack(),
-                        new MemoryAllocation(6, "set in the settings"),
+                        new MemoryAllocation(6, "set in the settings", MemorySource.SETTINGS),
                         LINUX_PATHS);
 
         assertTrue(yamlResult.isSuccess());
@@ -143,12 +144,12 @@ class ComposeWriterServiceTest {
         final ComposeWriterService writer = new ComposeWriterService(true);
         final OperationResult<String> yamlResult = writer.generateComposeYaml(
                 ServerSettings.defaultSettings(), builtInPack(),
-                new MemoryAllocation(8, "suggested from 11.2 GB free"), LINUX_PATHS);
+                new MemoryAllocation(8, "suggested from 11.2 GB free", MemorySource.SUGGESTED), LINUX_PATHS);
 
         final OperationResult<Void> writeResult = writer.writeComposeFile(
                 dataDirectory.resolve("compose.yaml"),
                 ServerSettings.defaultSettings(), builtInPack(),
-                new MemoryAllocation(8, "suggested from 11.2 GB free"), LINUX_PATHS);
+                new MemoryAllocation(8, "suggested from 11.2 GB free", MemorySource.SUGGESTED), LINUX_PATHS);
 
         assertTrue(writeResult.isSuccess());
         assertEquals(yamlResult.getValue(),

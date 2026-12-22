@@ -7,6 +7,7 @@ import java.util.OptionalInt;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import io.github.lrobles917.servercraft.compose.ComposeWriterService;
 import io.github.lrobles917.servercraft.compose.EnvFileService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.core.BackgroundTaskRunner;
@@ -22,7 +23,6 @@ import io.github.lrobles917.servercraft.runtime.CommandRunner;
 import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
 import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
 import io.github.lrobles917.servercraft.runtime.RuntimeDetection;
-import io.github.lrobles917.servercraft.screens.setup.SetupService;
 import io.github.lrobles917.servercraft.server.ContainerCommandService;
 import io.github.lrobles917.servercraft.server.PlayerListSyncService;
 import io.github.lrobles917.servercraft.server.PreflightIssue;
@@ -32,6 +32,7 @@ import io.github.lrobles917.servercraft.server.ServerLogTailer;
 import io.github.lrobles917.servercraft.server.ServerRuntimeState;
 import io.github.lrobles917.servercraft.server.ServerStatusDetail;
 import io.github.lrobles917.servercraft.server.ServerStatusService;
+import io.github.lrobles917.servercraft.server.StartPreparationService;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
@@ -46,7 +47,6 @@ import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
-import javafx.scene.control.Slider;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
@@ -56,8 +56,8 @@ import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 
 /**
- * The server screen: status, players and memory, the RAM control (#10), Start, Stop
- * and Restart, a live log pane that follows the container log, and a console line that
+ * The server screen: status, players and memory, the RAM control (#10, see
+ * {@link MemoryControl}), Start, Stop and Restart, a live log pane that follows the container log, and a console line that
  * talks over RCON. Every container call runs off the UI thread; a failure becomes a
  * dialog plus a log entry, and a preflight warning asks for a confirmation instead of
  * stopping Start (#10).
@@ -84,12 +84,11 @@ public final class ServerScreen extends Screen {
     private final MemoryAllocationService memoryService = new MemoryAllocationService();
     private final EnvFileService envFileService = new EnvFileService();
     private final HostPaths hostPaths;
+    private final MemoryControl memoryControl;
 
     private final Label statusLabel = new Label("checking\u2026");
     private final Label playersLabel = new Label("-");
     private final Label memoryLabel = new Label("-");
-    private final Slider memorySlider = new Slider(4, 12, 8);
-    private final Label memoryReasonLabel = new Label("");
     private final Button startButton = new Button("Start");
     private final Button stopButton = new Button("Stop");
     private final Button restartButton = new Button("Restart");
@@ -125,6 +124,11 @@ public final class ServerScreen extends Screen {
         this.openSetup = openSetup;
         this.themeSwitcher = themeSwitcher;
         this.hostPaths = new HostPaths(appPaths.getDataDirectory(), appPaths.getCacheDirectory());
+        this.memoryControl = new MemoryControl(
+                new ServerMemoryService(
+                        appPaths.getConfigDirectory().resolve("server.json"), memoryService, System.getenv()),
+                backgroundTaskRunner,
+                errorReporter);
     }
 
     @Override
@@ -141,17 +145,6 @@ public final class ServerScreen extends Screen {
                 runCommand(() -> containerCommands().restartServer(), ignoredRestart -> refreshStatus()));
         sendConsoleButton.setOnAction(ignoredEvent -> sendConsoleCommand());
         consoleField.setOnAction(ignoredEvent -> sendConsoleCommand());
-        memorySlider.setShowTickLabels(true);
-        memorySlider.setMajorTickUnit(1);
-        memorySlider.setMinorTickCount(0);
-        memorySlider.setSnapToTicks(true);
-        memorySlider.valueChangingProperty().addListener((observable, wasChanging, isChanging) -> {
-            if (!isChanging) {
-                saveMemoryChoice((int) Math.round(memorySlider.getValue()));
-            }
-        });
-        final Button useSuggestedButton = new Button("Use suggested");
-        useSuggestedButton.setOnAction(ignoredEvent -> saveMemoryChoice(null));
         startButton.getStyleClass().add("primary-button");
         statusLabel.getStyleClass().add("status-pill");
         setStatusTone(STATUS_STOPPED_STYLE);
@@ -175,12 +168,7 @@ public final class ServerScreen extends Screen {
         controlRow.getStyleClass().add("server-row");
         final VBox serverCard = createCard("SERVER", controlRow, statusRow);
 
-        memoryReasonLabel.getStyleClass().add("field-note");
-        memoryReasonLabel.setWrapText(true);
-        HBox.setHgrow(memorySlider, Priority.ALWAYS);
-        final HBox memoryRow = new HBox(12, memorySlider, useSuggestedButton);
-        memoryRow.getStyleClass().add("server-row");
-        final VBox memoryCard = createCard("SERVER RAM (GB)", memoryRow, memoryReasonLabel);
+        final VBox memoryCard = createCard("SERVER RAM", memoryControl.getRootNode());
 
         HBox.setHgrow(consoleField, Priority.ALWAYS);
         final HBox consoleRow = new HBox(8, consoleField, sendConsoleButton);
@@ -253,7 +241,7 @@ public final class ServerScreen extends Screen {
             if (detection.isAvailable()) {
                 startStatusRefresh();
                 startLogTailer();
-                refreshMemoryControl();
+                memoryControl.refresh();
             }
         });
     }
@@ -303,7 +291,11 @@ public final class ServerScreen extends Screen {
         lastSeenState = status.state();
         final boolean serverIsActive = status.state() == ServerRuntimeState.RUNNING
                 || status.state() == ServerRuntimeState.STARTING;
-        memorySlider.setDisable(serverIsActive);
+        memoryControl.setServerActive(serverIsActive);
+        if (status.state() == ServerRuntimeState.STOPPED) {
+            // The suggestion follows free RAM, so keep it current while stopped.
+            memoryControl.refresh();
+        }
         startButton.setDisable(serverIsActive || composeCommand.isEmpty());
         stopButton.setDisable(!status.isConfigured()
                 || status.state() == ServerRuntimeState.STOPPED
@@ -311,70 +303,31 @@ public final class ServerScreen extends Screen {
         restartButton.setDisable(serverIsActive || composeCommand.isEmpty());
     }
 
-    private void refreshMemoryControl() {
+    private void startServer(final ActionEvent ignoredEvent) {
+        final Optional<Integer> pendingMemoryChoice = memoryControl.takePendingChoice();
+        final ServerMemoryService memoryChoiceService = new ServerMemoryService(
+                appPaths.getConfigDirectory().resolve("server.json"), memoryService, System.getenv());
         backgroundTaskRunner.runInBackground(() -> {
+            if (pendingMemoryChoice.isPresent()) {
+                final OperationResult<Void> saveResult = memoryChoiceService.saveMemoryChoice(pendingMemoryChoice);
+                if (saveResult.isFailure()) {
+                    return OperationResult.failure(saveResult.getError());
+                }
+            }
             final OperationResult<ServerSettings> settingsResult = readSettings();
             if (settingsResult.isFailure()) {
                 return OperationResult.failure(settingsResult.getError());
             }
-            return memoryService.resolveMemoryAllocation(
-                    settingsResult.getValue().memoryGigabytes(), System.getenv(), OptionalInt.empty());
-        }, memoryResult -> {
-            if (memoryResult.isFailure()) {
-                errorReporter.reportError(memoryResult.getError());
+            final ServerSettings settings = settingsResult.getValue();
+            return new PreflightService(runtimeService, envFileService, memoryService, new PackResolutionService())
+                    .runPreflight(settings, hostPaths)
+                    .map(preflightReport -> new StartCheck(settings, preflightReport));
+        }, startCheckResult -> {
+            if (startCheckResult.isFailure()) {
+                errorReporter.reportError(startCheckResult.getError());
                 return;
             }
-            final MemoryAllocation memory = memoryResult.getValue();
-            memorySlider.setValue(memory.gigabytes());
-            memoryReasonLabel.setText(memory.reason());
-        });
-    }
-
-    private void saveMemoryChoice(final Integer chosenGigabytes) {
-        final OperationResult<ServerSettings> settingsResult = readSettings();
-        if (settingsResult.isFailure()) {
-            errorReporter.reportError(settingsResult.getError());
-            return;
-        }
-        final ServerSettings currentSettings = settingsResult.getValue();
-        final ServerSettings savedSettings = new ServerSettings(
-                currentSettings.instanceDirectory(),
-                chosenGigabytes == null ? Optional.empty() : Optional.of(chosenGigabytes),
-                currentSettings.worldType(),
-                currentSettings.gamePort(),
-                currentSettings.voicePort(),
-                currentSettings.motd(),
-                currentSettings.whitelistedPlayers(),
-                currentSettings.operators(),
-                currentSettings.difficulty(),
-                currentSettings.viewDistance());
-        final SetupService setupService = new SetupService(appPaths, isLinux());
-        backgroundTaskRunner.runInBackground(
-                () -> setupService.saveSetup(savedSettings, ""),
-                saveResult -> {
-                    if (saveResult.isFailure()) {
-                        errorReporter.reportError(saveResult.getError());
-                        return;
-                    }
-                    refreshMemoryControl();
-                });
-    }
-
-    private void startServer(final ActionEvent ignoredEvent) {
-        final OperationResult<ServerSettings> settingsResult = readSettings();
-        if (settingsResult.isFailure()) {
-            errorReporter.reportError(settingsResult.getError());
-            return;
-        }
-        final ServerSettings settings = settingsResult.getValue();
-        backgroundTaskRunner.runInBackground(() -> new PreflightService(
-                runtimeService, envFileService, memoryService, new PackResolutionService())
-                .runPreflight(settings, hostPaths), preflightResult -> {
-            if (preflightResult.isFailure()) {
-                errorReporter.reportError(preflightResult.getError());
-                return;
-            }
-            final PreflightReport preflightReport = preflightResult.getValue();
+            final PreflightReport preflightReport = startCheckResult.getValue().preflightReport();
             if (!preflightReport.isStartable()) {
                 errorReporter.reportError(preflightBlockedError(preflightReport));
                 return;
@@ -382,8 +335,15 @@ public final class ServerScreen extends Screen {
             if (!preflightReport.getWarnings().isEmpty() && !confirmWarnings(preflightReport)) {
                 return;
             }
-            proceedToStart(settings);
+            proceedToStart(startCheckResult.getValue().settings());
         });
+    }
+
+    /**
+     * The settings Start read and what preflight found, carried from the background
+     * check to the confirmation on the UI thread.
+     */
+    private record StartCheck(ServerSettings settings, PreflightReport preflightReport) {
     }
 
     private boolean confirmWarnings(final PreflightReport preflightReport) {
@@ -419,10 +379,20 @@ public final class ServerScreen extends Screen {
             if (zipResult.isFailure()) {
                 return OperationResult.failure(zipResult.getError());
             }
-            return containerCommands().startServer();
+            final OperationResult<MemoryAllocation> memoryResult = new StartPreparationService(
+                    hostPaths, new ComposeWriterService(isLinux()), memoryService,
+                    new PackResolutionService(), System.getenv())
+                    .prepareComposeFile(settings, OptionalInt.empty());
+            if (memoryResult.isFailure()) {
+                return memoryResult;
+            }
+            return containerCommands().startServer().map(ignoredStart -> memoryResult.getValue());
         }, startResult -> {
             if (startResult.isFailure()) {
                 errorReporter.reportError(startResult.getError());
+            } else {
+                appendToLog("[ServerCraft] Starting with " + startResult.getValue().gigabytes()
+                        + " GB of RAM (" + startResult.getValue().reason() + ").");
             }
             refreshStatus();
             startLogTailer();

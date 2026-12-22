@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
-import java.util.OptionalLong;
 
 import io.github.lrobles917.servercraft.compose.EnvFileService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
@@ -19,7 +18,9 @@ import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
 import io.github.lrobles917.servercraft.runtime.RuntimeDetection;
+import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
+import io.github.lrobles917.servercraft.settings.MemoryConcern;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 
 /**
@@ -60,14 +61,28 @@ public final class PreflightService implements Service {
      */
     public OperationResult<PreflightReport> runPreflight(
             final ServerSettings settings, final HostPaths hostPaths) {
+        return runPreflight(settings, hostPaths, OptionalInt.empty());
+    }
+
+    /**
+     * @param settings            the settings Start will use
+     * @param hostPaths           where the server's files live
+     * @param memoryFlagGigabytes a headless start's {@code --memory} flag, when given
+     * @return the report: blocking issues stop Start, warnings ask first; never throws
+     */
+    public OperationResult<PreflightReport> runPreflight(
+            final ServerSettings settings,
+            final HostPaths hostPaths,
+            final OptionalInt memoryFlagGigabytes) {
         Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(hostPaths, "hostPaths");
+        Objects.requireNonNull(memoryFlagGigabytes, "memoryFlagGigabytes");
         final List<PreflightIssue> issues = new ArrayList<>();
         checkRuntime(issues);
         checkComposeFile(hostPaths, issues);
         checkApiKey(hostPaths, issues);
         checkServerFilesZip(settings, hostPaths, issues);
-        checkMemory(settings, issues);
+        checkMemory(settings, memoryFlagGigabytes, issues);
         checkPorts(settings, issues);
         return OperationResult.success(new PreflightReport(issues));
     }
@@ -135,31 +150,17 @@ public final class PreflightService implements Service {
         }
     }
 
-    private void checkMemory(final ServerSettings settings, final List<PreflightIssue> issues) {
-        final OperationResult<io.github.lrobles917.servercraft.settings.MemoryAllocation> memoryResult =
-                memoryService.resolveMemoryAllocation(
-                        settings.memoryGigabytes(), System.getenv(), OptionalInt.empty());
+    private void checkMemory(
+            final ServerSettings settings,
+            final OptionalInt memoryFlagGigabytes,
+            final List<PreflightIssue> issues) {
+        final OperationResult<MemoryAllocation> memoryResult = memoryService.resolveMemoryAllocation(
+                settings.memoryGigabytes(), System.getenv(), memoryFlagGigabytes);
         if (memoryResult.isFailure()) {
             return;
         }
-        final int memoryGigabytes = memoryResult.getValue().gigabytes();
-        final OptionalLong freeKiB = memoryService.getMemAvailableKiB();
-        if (freeKiB.isPresent()) {
-            final long freeGiB = freeKiB.getAsLong() / (1024L * 1024L);
-            if (memoryGigabytes + 2 > freeGiB) {
-                issues.add(new PreflightIssue(
-                        PreflightSeverity.WARNING,
-                        memoryGigabytes + " GB of RAM may not fit: only about "
-                                + freeGiB + " GB is free.",
-                        "Close the game client, lower the memory in the server screen, or continue anyway."));
-            }
-        }
-        if (memoryGigabytes < 6) {
-            issues.add(new PreflightIssue(
-                    PreflightSeverity.WARNING,
-                    "Vault Hunters is likely to lag or crash below 6 GB (" + memoryGigabytes
-                            + " GB chosen).",
-                    "Raise the memory in the server screen if this PC has room."));
+        for (final MemoryConcern concern : memoryService.findMemoryConcerns(memoryResult.getValue().gigabytes())) {
+            issues.add(new PreflightIssue(PreflightSeverity.WARNING, concern.message(), concern.hint()));
         }
     }
 
