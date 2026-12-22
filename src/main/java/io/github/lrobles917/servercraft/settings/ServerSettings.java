@@ -1,0 +1,71 @@
+package io.github.lrobles917.servercraft.settings;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * One server definition, as the owner sets it in the setup screen (#5) and ServerCraft
+ * turns into {@code compose.yaml} and {@code .env} (#4). The pack itself is not in here:
+ * it comes from the built-in pack profile plus the optional instance below, resolved by
+ * {@code PackResolutionService}.
+ *
+ * @param instanceDirectory  the owner's CurseForge instance, whose added mods are picked
+ *                           up; empty on a friend's machine
+ * @param memoryGigabytes    the server heap, or empty for "auto" (the suggestion from
+ *                           free RAM, #10)
+ * @param worldType          the world type, only applied when the world is first created
+ * @param gamePort          the host port for Minecraft, TCP
+ * @param voicePort         the host port for Simple Voice Chat, UDP
+ * @param motd              the message of the day shown in the server list
+ * @param whitelistedPlayers player names the server admits (online mode is always on)
+ * @param operators         player names with operator rights
+ * @param difficulty        "peaceful", "easy", "normal" or "hard"
+ * @param viewDistance      the server's view distance, in chunks
+ */
+public record ServerSettings(
+        Optional<Path> instanceDirectory,
+        Optional<Integer> memoryGigabytes,
+        WorldType worldType,
+        int gamePort,
+        int voicePort,
+        String motd,
+        List<String> whitelistedPlayers,
+        List<String> operators,
+        String difficulty,
+        int viewDistance) {
+
+    /**
+     * The MOTD a fresh server starts with.
+     */
+    public static final String DEFAULT_MOTD = "A Vault Hunters Third Edition Remastered server";
+
+    public ServerSettings {
+        instanceDirectory = Objects.requireNonNull(instanceDirectory, "instanceDirectory");
+        memoryGigabytes = Objects.requireNonNull(memoryGigabytes, "memoryGigabytes");
+        worldType = Objects.requireNonNull(worldType, "worldType");
+        motd = Objects.requireNonNull(motd, "motd");
+        whitelistedPlayers = List.copyOf(whitelistedPlayers);
+        operators = List.copyOf(operators);
+        difficulty = Objects.requireNonNull(difficulty, "difficulty");
+    }
+
+    /**
+     * @return the settings a fresh install starts from: Sky Vaults, standard ports, auto
+     *         memory, no instance, no players yet
+     */
+    public static ServerSettings defaultSettings() {
+        return new ServerSettings(
+                Optional.empty(),
+                Optional.empty(),
+                WorldType.SKY_VAULTS,
+                25565,
+                24454,
+                DEFAULT_MOTD,
+                List.of(),
+                List.of(),
+                "normal",
+                10);
+    }
+}
