@@ -55,6 +55,32 @@ public final class EnvFileService implements Service {
     }
 
     /**
+     * Reads the CurseForge API key back out of an existing {@code .env}, so setup and
+     * preflight can tell whether one is stored without ever showing it.
+     *
+     * @param envFile the {@code .env} to read
+     * @return the key, or the empty string when no file or no key is there
+     */
+    public OperationResult<String> readCurseForgeApiKey(final Path envFile) {
+        Objects.requireNonNull(envFile, "envFile");
+        if (!Files.isRegularFile(envFile)) {
+            return OperationResult.success("");
+        }
+        try {
+            for (final String envLine : Files.readAllLines(envFile, StandardCharsets.UTF_8)) {
+                if (envLine.startsWith("CF_API_KEY='") && envLine.endsWith("'")
+                        && envLine.length() > "CF_API_KEY='".length()) {
+                    return OperationResult.success(
+                            envLine.substring("CF_API_KEY='".length(), envLine.length() - 1));
+                }
+            }
+            return OperationResult.success("");
+        } catch (final IOException | SecurityException readException) {
+            return OperationResult.failure(UserFacingError.fromUnexpectedThrowable(readException));
+        }
+    }
+
+    /**
      * Writes the {@code .env}, once. Never overwrites: if the file exists, the caller is
      * told so and nothing is touched.
      *

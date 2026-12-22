@@ -4,60 +4,248 @@ import java.io.PrintStream;
 import java.util.List;
 import java.util.Objects;
 
+import io.github.lrobles917.servercraft.compose.EnvFileService;
+import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.UserFacingError;
+import io.github.lrobles917.servercraft.download.CurseForgeFileService;
+import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
-import io.github.lrobles917.servercraft.server.ServerStatus;
+import io.github.lrobles917.servercraft.runtime.CommandRunner;
+import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
+import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
+import io.github.lrobles917.servercraft.runtime.RuntimeDetection;
+import io.github.lrobles917.servercraft.server.ContainerCommandService;
+import io.github.lrobles917.servercraft.server.PreflightIssue;
+import io.github.lrobles917.servercraft.server.PreflightReport;
+import io.github.lrobles917.servercraft.server.PreflightService;
+import io.github.lrobles917.servercraft.server.ServerLogTailer;
+import io.github.lrobles917.servercraft.server.ServerStatusDetail;
 import io.github.lrobles917.servercraft.server.ServerStatusService;
+import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
+import io.github.lrobles917.servercraft.settings.ServerSettings;
+import io.github.lrobles917.servercraft.settings.SettingsFileService;
 
 /**
  * The headless entry point: drives the same Services as the window, without JavaFX, for
- * {@code servercraft --headless up|down|status|logs|backup}. Scaffold from #2: {@code status}
- * answers through {@link ServerStatusService}; the lifecycle commands print what arrives
- * with #5, so a caller on boot (#8) sees a clear message instead of silence.
+ * {@code servercraft --headless up|down|status|logs|backup}. {@code up} runs the same
+ * preflight as the window (printing every warning), makes sure the server-files zip is
+ * cached and verified, and starts the container detached; {@code down} is
+ * {@code compose stop}, which saves the world; {@code status} answers through the same
+ * status service; {@code logs} follows the container log until interrupted.
+ * {@code backup} arrives with #6.
  */
 public final class HeadlessMain {
 
     /**
-     * Run without a window.
+     * Run without a window, against the real machine.
      *
      * @param arguments everything after the {@code --headless} flag
-     * @param appPaths  the per-OS paths, injected for tests
-     * @param output    where the answer is printed, normally {@code System.out}
+     * @param appPaths  the per-OS paths, normally {@code AppPathsService.forCurrentSystem()}
+     * @param output    where answers are printed, normally {@code System.out}
      * @return the process exit code: 0 success, 1 the command failed, 2 bad usage
      */
     public static int run(
             final List<String> arguments,
             final AppPathsService appPaths,
             final PrintStream output) {
+        return run(arguments, appPaths, output, new ProcessCommandRunner());
+    }
+
+    /**
+     * Run with an injected command runner, for tests.
+     *
+     * @param arguments     everything after the {@code --headless} flag
+     * @param appPaths      the per-OS paths
+     * @param output        where answers are printed
+     * @param commandRunner runs the container commands
+     * @return the process exit code
+     */
+    static int run(
+            final List<String> arguments,
+            final AppPathsService appPaths,
+            final PrintStream output,
+            final CommandRunner commandRunner) {
         Objects.requireNonNull(arguments, "arguments");
         Objects.requireNonNull(appPaths, "appPaths");
         Objects.requireNonNull(output, "output");
+        Objects.requireNonNull(commandRunner, "commandRunner");
         final OperationResult<HeadlessCommand> parseResult = new HeadlessCommandParser().parse(arguments);
         if (parseResult.isFailure()) {
             printError(output, parseResult.getError());
             return 2;
         }
+        final HostPaths hostPaths = new HostPaths(appPaths.getDataDirectory(), appPaths.getCacheDirectory());
         return switch (parseResult.getValue()) {
-            case STATUS -> runStatus(appPaths, output);
-            case UP, DOWN, LOGS, BACKUP -> runNotAvailableYet(parseResult.getValue(), output);
+            case STATUS -> runStatus(appPaths, hostPaths, commandRunner, output);
+            case UP -> runUp(appPaths, hostPaths, commandRunner, output);
+            case DOWN -> runDown(hostPaths, commandRunner, output);
+            case LOGS -> runLogs(hostPaths, commandRunner, output);
+            case BACKUP -> {
+                output.println("backup: not available yet - it arrives with #6.");
+                yield 0;
+            }
         };
     }
 
-    private static int runStatus(final AppPathsService appPaths, final PrintStream output) {
-        final OperationResult<ServerStatus> statusResult = new ServerStatusService(appPaths).getServerStatus();
+    private static int runStatus(
+            final AppPathsService appPaths,
+            final HostPaths hostPaths,
+            final CommandRunner commandRunner,
+            final PrintStream output) {
+        // Even without a runtime the status can answer "not configured", so fall back
+        // to a command service with an empty Compose command, which reports
+        // unreachable rather than failing.
+        final OperationResult<ContainerCommandService> commandsResult =
+                containerCommands(hostPaths, commandRunner);
+        final ContainerCommandService containerCommands = commandsResult.isSuccess()
+                ? commandsResult.getValue()
+                : new ContainerCommandService(commandRunner, List.of(),
+                        hostPaths.serverDataDirectory().resolve("compose.yaml"));
+        final OperationResult<ServerStatusDetail> statusResult =
+                new ServerStatusService(appPaths, containerCommands).getServerStatus();
         if (statusResult.isFailure()) {
             printError(output, statusResult.getError());
             return 1;
         }
-        output.println("status: " + statusResult.getValue().summary());
+        final ServerStatusDetail status = statusResult.getValue();
+        output.println("status: " + status.summary());
+        if (!status.playersLine().isBlank()) {
+            output.println("players: " + status.playersLine());
+        }
+        if (!status.memoryUsage().isBlank()) {
+            output.println("memory: " + status.memoryUsage());
+        }
         return 0;
     }
 
-    private static int runNotAvailableYet(final HeadlessCommand command, final PrintStream output) {
-        output.println(command.getCommandLineName() + ": not available yet"
-                + " - the server lifecycle arrives with #5; the scaffold answers 'status'.");
+    private static int runUp(
+            final AppPathsService appPaths,
+            final HostPaths hostPaths,
+            final CommandRunner commandRunner,
+            final PrintStream output) {
+        final OperationResult<ServerSettings> settingsResult = new SettingsFileService()
+                .readSettings(appPaths.getConfigDirectory().resolve("server.json"));
+        if (settingsResult.isFailure()) {
+            printError(output, settingsResult.getError());
+            return 1;
+        }
+        final ServerSettings settings = settingsResult.getValue();
+        final OperationResult<PreflightReport> preflightResult = new PreflightService(
+                new ContainerRuntimeService(commandRunner),
+                new EnvFileService(),
+                new MemoryAllocationService(),
+                new PackResolutionService())
+                .runPreflight(settings, hostPaths);
+        if (preflightResult.isFailure()) {
+            printError(output, preflightResult.getError());
+            return 1;
+        }
+        final PreflightReport preflightReport = preflightResult.getValue();
+        for (final PreflightIssue warningIssue : preflightReport.getWarnings()) {
+            output.println("warning: " + warningIssue.message());
+        }
+        if (!preflightReport.isStartable()) {
+            for (final PreflightIssue blockingIssue : preflightReport.getBlockingIssues()) {
+                output.println("blocked: " + blockingIssue.message());
+                if (!blockingIssue.hint().isBlank()) {
+                    output.println("  " + blockingIssue.hint());
+                }
+            }
+            return 1;
+        }
+        final OperationResult<ContainerCommandService> commandsResult =
+                containerCommands(hostPaths, commandRunner);
+        if (commandsResult.isFailure()) {
+            printError(output, commandsResult.getError());
+            return 1;
+        }
+        output.println("ensuring the pack's server-files zip is cached and verified...");
+        final OperationResult<String> keyResult = new EnvFileService()
+                .readCurseForgeApiKey(hostPaths.serverDataDirectory().resolve(".env"));
+        final OperationResult<?> zipResult = keyResult.isFailure()
+                ? OperationResult.failure(keyResult.getError())
+                : keyResult.flatMap(storedKey -> new CurseForgeFileService(storedKey)
+                        .ensureServerFilesZip(
+                                new PackResolutionService()
+                                        .resolvePack(settings.instanceDirectory())
+                                        .getValue().profile(),
+                                hostPaths.serverCacheDirectory()));
+        if (zipResult.isFailure()) {
+            printError(output, zipResult.getError());
+            return 1;
+        }
+        final OperationResult<Void> startResult = commandsResult.getValue().startServer();
+        if (startResult.isFailure()) {
+            printError(output, startResult.getError());
+            return 1;
+        }
+        output.println("started: the server is coming up; the world saves on stop.");
         return 0;
+    }
+
+    private static int runDown(
+            final HostPaths hostPaths, final CommandRunner commandRunner, final PrintStream output) {
+        final OperationResult<ContainerCommandService> commandsResult =
+                containerCommands(hostPaths, commandRunner);
+        if (commandsResult.isFailure()) {
+            printError(output, commandsResult.getError());
+            return 1;
+        }
+        final OperationResult<Void> stopResult = commandsResult.getValue().stopServer();
+        if (stopResult.isFailure()) {
+            printError(output, stopResult.getError());
+            return 1;
+        }
+        output.println("stopped: the world was saved.");
+        return 0;
+    }
+
+    private static int runLogs(
+            final HostPaths hostPaths, final CommandRunner commandRunner, final PrintStream output) {
+        final OperationResult<ContainerCommandService> commandsResult =
+                containerCommands(hostPaths, commandRunner);
+        if (commandsResult.isFailure()) {
+            printError(output, commandsResult.getError());
+            return 1;
+        }
+        final OperationResult<ServerLogTailer> tailerResult =
+                commandsResult.getValue().followServerLog(output::println);
+        if (tailerResult.isFailure()) {
+            printError(output, tailerResult.getError());
+            return 1;
+        }
+        output.println("following the server log (stop with Ctrl+C)");
+        try {
+            // Blocks until the process is interrupted; the tail prints meanwhile.
+            Thread.currentThread().join();
+        } catch (final InterruptedException stoppedFollowing) {
+            Thread.currentThread().interrupt();
+        } finally {
+            tailerResult.getValue().close();
+        }
+        return 0;
+    }
+
+    private static OperationResult<ContainerCommandService> containerCommands(
+            final HostPaths hostPaths, final CommandRunner commandRunner) {
+        final OperationResult<RuntimeDetection> detectionResult =
+                new ContainerRuntimeService(commandRunner).detectRuntime();
+        if (detectionResult.isFailure()) {
+            return OperationResult.failure(detectionResult.getError());
+        }
+        final RuntimeDetection detection = detectionResult.getValue();
+        if (!detection.isAvailable()) {
+            return OperationResult.failure(new UserFacingError(
+                    "No container runtime",
+                    "Neither Podman nor Docker was found on this machine.",
+                    "",
+                    detection.missingHint()));
+        }
+        return OperationResult.success(new ContainerCommandService(
+                commandRunner,
+                detection.composeCommand(),
+                hostPaths.serverDataDirectory().resolve("compose.yaml")));
     }
 
     private static void printError(final PrintStream output, final UserFacingError error) {
@@ -66,7 +254,6 @@ public final class HeadlessMain {
     }
 
     private HeadlessMain() {
-        // A namespace of static entry logic; nothing to construct.
         throw new AssertionError("not instantiable");
     }
 }

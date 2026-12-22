@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
@@ -33,6 +35,12 @@ import io.github.lrobles917.servercraft.json.JsonWriter;
  * readable error so the owner can fix it instead of losing their choices.
  */
 public final class SettingsFileService implements Service {
+
+    /**
+     * A Minecraft Java account name: 3 to 16 letters, digits or underscores. Whitelist
+     * and operator names must match it, since they are sent to the server's console.
+     */
+    public static final Pattern PLAYER_NAME_PATTERN = Pattern.compile("[A-Za-z0-9_]{3,16}");
 
     /**
      * The difficulties Minecraft accepts.
@@ -120,6 +128,14 @@ public final class SettingsFileService implements Service {
         }
         if (settings.motd().isBlank()) {
             return Optional.of("motd must not be empty");
+        }
+        final Optional<String> invalidPlayerName = Stream.concat(
+                settings.whitelistedPlayers().stream(), settings.operators().stream())
+                .filter(playerName -> !PLAYER_NAME_PATTERN.matcher(playerName).matches())
+                .findFirst();
+        if (invalidPlayerName.isPresent()) {
+            return Optional.of("\"" + invalidPlayerName.get() + "\" is not a Minecraft name:"
+                    + " use 3 to 16 letters, digits or _");
         }
         if (settings.memoryGigabytes().isPresent()
                 && (settings.memoryGigabytes().get() < 1

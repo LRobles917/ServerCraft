@@ -42,6 +42,7 @@ class PackResolutionServiceTest {
         assertEquals(10203038, pack.profile().serverFilesFileId());
         assertTrue(pack.profile().serverFilesSha1().isPresent());
         assertEquals(pack.profile().bothSidesMods(), pack.serverMods());
+        assertEquals(List.of(), pack.unknownMods());
         assertEquals(
                 List.of(
                         new ModReference(274259, 5141758, "Carry On"),

@@ -1,32 +1,342 @@
-/* ServerCraft: the launcher's window styles. */
+/* ServerCraft: the launcher's window styles.
 
-.home-screen {
-    -fx-padding: 24;
-    -fx-background-color: #1e222a;
+   Every colour is a named variable (-sc-*) set on the scene's root. Light is the
+   default; the moon/sun button adds the "dark" class to the root, which swaps the
+   variables. Rules below only ever use the variables, so both themes stay in step. */
+
+.root {
+    -sc-window: #eef1f5;
+    -sc-surface: #ffffff;
+    -sc-surface-selected: #f1f4ff;
+    -sc-border: #d9dee6;
+    -sc-border-hover: #a5b4f2;
+    -sc-text: #1f2733;
+    -sc-muted: #5b6472;
+    -sc-accent: #3b5bdb;
+    -sc-accent-hover: #364fc7;
+    -sc-accent-pressed: #2f44ad;
+    -sc-on-accent: #ffffff;
+    -sc-link: #3b5bdb;
+    -sc-log: #f8f9fb;
+    -sc-hover: #e3e8ef;
+    -sc-good-background: #ebfbee;
+    -sc-good-text: #2b8a3e;
+    -sc-warn-background: #fff9db;
+    -sc-warn-text: #946200;
+    -sc-problem-background: #fff4e6;
+    -sc-problem-text: #b3460b;
+    -sc-neutral-background: #f1f3f5;
+    -sc-neutral-text: #495057;
+    -sc-moon: #4c5566;
+    -sc-sun: #fab005;
+
+    -fx-base: #ffffff;
+    -fx-background: #eef1f5;
+    -fx-control-inner-background: #ffffff;
+    -fx-accent: #3b5bdb;
+    -fx-default-button: #3b5bdb;
+    -fx-focus-color: #3b5bdb;
+    -fx-faint-focus-color: #3b5bdb22;
+    -fx-text-background-color: #1f2733;
+    -fx-font-size: 14px;
 }
 
-.home-title {
-    -fx-font-size: 28;
-    -fx-text-fill: #f2f4f8;
+.root.dark {
+    -sc-window: #171a21;
+    -sc-surface: #222731;
+    -sc-surface-selected: #27304a;
+    -sc-border: #39404d;
+    -sc-border-hover: #5c6fd6;
+    -sc-text: #e6e9ef;
+    -sc-muted: #a3acba;
+    -sc-accent: #5c7cfa;
+    -sc-accent-hover: #4c6ef5;
+    -sc-accent-pressed: #4263eb;
+    -sc-on-accent: #ffffff;
+    -sc-link: #91a7ff;
+    -sc-log: #1b1f27;
+    -sc-hover: #2e3440;
+    -sc-good-background: #1c3326;
+    -sc-good-text: #69db7c;
+    -sc-warn-background: #3a3118;
+    -sc-warn-text: #ffd43b;
+    -sc-problem-background: #3d2618;
+    -sc-problem-text: #ffa94d;
+    -sc-neutral-background: #2c313c;
+    -sc-neutral-text: #ced4da;
+    -sc-moon: #4c5566;
+    -sc-sun: #fab005;
+
+    -fx-base: #2a303b;
+    -fx-background: #171a21;
+    -fx-control-inner-background: #1d2129;
+    -fx-accent: #5c7cfa;
+    -fx-default-button: #5c7cfa;
+    -fx-focus-color: #5c7cfa;
+    -fx-faint-focus-color: #5c7cfa33;
+    -fx-text-background-color: #e6e9ef;
 }
 
-.home-subtitle {
-    -fx-text-fill: #b8c0cc;
+/* ---- Shared ---------------------------------------------------------------- */
+
+.screen-root {
+    -fx-padding: 22 24 24 24;
+    -fx-background-color: -sc-window;
 }
 
-.home-paths {
-    -fx-hgap: 12;
-    -fx-vgap: 8;
+.screen-title {
+    -fx-font-size: 22px;
+    -fx-font-weight: bold;
+    -fx-text-fill: -sc-text;
 }
 
-.home-paths-label {
-    -fx-text-fill: #8b95a3;
+.screen-subtitle {
+    -fx-text-fill: -sc-muted;
 }
 
-.home-paths-value {
-    -fx-text-fill: #d6dce4;
+.section-card {
+    -fx-background-color: -sc-surface;
+    -fx-background-radius: 10;
+    -fx-border-color: -sc-border;
+    -fx-border-radius: 10;
+    -fx-padding: 12 18 14 18;
+    -fx-spacing: 5;
 }
 
-.home-note {
-    -fx-text-fill: #8b95a3;
+.section-heading {
+    -fx-text-fill: -sc-link;
+    -fx-font-size: 12px;
+    -fx-font-weight: bold;
+    -fx-padding: 0 0 2 0;
+}
+
+.field-label {
+    -fx-text-fill: -sc-text;
+    -fx-font-weight: bold;
+    -fx-padding: 3 0 0 0;
+}
+
+.field-note {
+    -fx-text-fill: -sc-muted;
+    -fx-font-size: 12.5px;
+}
+
+.text-field,
+.text-area,
+.password-field {
+    -fx-background-radius: 6;
+}
+
+.primary-button {
+    -fx-background-color: -sc-accent;
+    -fx-background-radius: 6;
+    -fx-text-fill: -sc-on-accent;
+    -fx-font-weight: bold;
+    -fx-padding: 8 18 8 18;
+}
+
+.primary-button:hover {
+    -fx-background-color: -sc-accent-hover;
+}
+
+.primary-button:pressed {
+    -fx-background-color: -sc-accent-pressed;
+}
+
+.web-link,
+.web-link:visited {
+    -fx-text-fill: -sc-link;
+    -fx-padding: 2 0 0 0;
+    -fx-border-width: 0;
+    -fx-font-size: 12.5px;
+}
+
+.web-link:hover {
+    -fx-underline: true;
+}
+
+/* The moon/sun button in each header. */
+
+.theme-toggle {
+    -fx-background-color: transparent;
+    -fx-background-radius: 999;
+    -fx-padding: 6;
+    -fx-cursor: hand;
+}
+
+.theme-toggle:hover {
+    -fx-background-color: -sc-hover;
+}
+
+.theme-moon {
+    -fx-fill: -sc-moon;
+}
+
+.theme-sun {
+    -fx-fill: -sc-sun;
+}
+
+.theme-sun-rays {
+    -fx-fill: transparent;
+    -fx-stroke: -sc-sun;
+    -fx-stroke-width: 2;
+    -fx-stroke-line-cap: round;
+}
+
+/* ---- Setup screen ------------------------------------------------------------ */
+
+.setup-scroll,
+.setup-scroll > .viewport {
+    -fx-background-color: -sc-window;
+    -fx-background-insets: 0;
+    -fx-padding: 0;
+}
+
+.setup-column {
+    -fx-max-width: 640;
+    -fx-spacing: 12;
+}
+
+.setup-scroll .screen-root {
+    -fx-padding: 16 24 16 24;
+}
+
+.setup-footer {
+    -fx-background-color: -sc-surface;
+    -fx-border-color: -sc-border transparent transparent transparent;
+    -fx-padding: 10 24 10 24;
+}
+
+.option-card {
+    -fx-background-color: -sc-surface;
+    -fx-background-radius: 8;
+    -fx-border-color: -sc-border;
+    -fx-border-width: 2;
+    -fx-border-radius: 8;
+    -fx-padding: 10 12 10 12;
+    -fx-alignment: top-left;
+    -fx-cursor: hand;
+}
+
+.option-card:hover {
+    -fx-border-color: -sc-border-hover;
+}
+
+.option-card:selected,
+.option-card:selected:hover {
+    -fx-background-color: -sc-surface-selected;
+    -fx-border-color: -sc-accent;
+}
+
+.option-title {
+    -fx-text-fill: -sc-text;
+    -fx-font-weight: bold;
+}
+
+.option-detail {
+    -fx-text-fill: -sc-muted;
+    -fx-font-size: 12.5px;
+}
+
+.advanced-pane > .title {
+    -fx-background-color: -sc-surface;
+    -fx-background-radius: 10;
+    -fx-border-color: -sc-border;
+    -fx-border-radius: 10;
+    -fx-padding: 12 18 12 14;
+}
+
+.advanced-pane:expanded > .title {
+    -fx-background-radius: 10 10 0 0;
+    -fx-border-radius: 10 10 0 0;
+}
+
+.advanced-pane > .title > .text {
+    -fx-font-weight: bold;
+    -fx-fill: -sc-text;
+}
+
+.advanced-pane > .title > .arrow-button > .arrow {
+    -fx-background-color: -sc-muted;
+}
+
+.advanced-pane > .content {
+    -fx-background-color: -sc-surface;
+    -fx-background-radius: 0 0 10 10;
+    -fx-border-color: -sc-border;
+    -fx-border-width: 0 1 1 1;
+    -fx-border-radius: 0 0 10 10;
+    -fx-padding: 4 18 16 18;
+}
+
+.check-pending,
+.check-found,
+.check-problem {
+    -fx-padding: 8 10 8 10;
+    -fx-background-radius: 6;
+    -fx-font-size: 12.5px;
+}
+
+.check-pending {
+    -fx-background-color: -sc-neutral-background;
+    -fx-text-fill: -sc-muted;
+}
+
+.check-found {
+    -fx-background-color: -sc-good-background;
+    -fx-text-fill: -sc-good-text;
+}
+
+.check-problem {
+    -fx-background-color: -sc-problem-background;
+    -fx-text-fill: -sc-problem-text;
+}
+
+/* ---- Server screen ----------------------------------------------------------- */
+
+.server-root {
+    -fx-spacing: 14;
+}
+
+.server-row {
+    -fx-spacing: 12;
+    -fx-alignment: CENTER_LEFT;
+}
+
+.server-label {
+    -fx-text-fill: -sc-muted;
+}
+
+.status-pill {
+    -fx-padding: 3 10 3 10;
+    -fx-background-radius: 999;
+    -fx-font-weight: bold;
+    -fx-font-size: 12.5px;
+}
+
+.status-running {
+    -fx-background-color: -sc-good-background;
+    -fx-text-fill: -sc-good-text;
+}
+
+.status-starting {
+    -fx-background-color: -sc-warn-background;
+    -fx-text-fill: -sc-warn-text;
+}
+
+.status-stopped {
+    -fx-background-color: -sc-neutral-background;
+    -fx-text-fill: -sc-neutral-text;
+}
+
+.status-problem {
+    -fx-background-color: -sc-problem-background;
+    -fx-text-fill: -sc-problem-text;
+}
+
+.server-log {
+    -fx-control-inner-background: -sc-log;
+    -fx-font-family: monospace;
+    -fx-font-size: 12.5px;
+    -fx-text-fill: -sc-text;
 }
