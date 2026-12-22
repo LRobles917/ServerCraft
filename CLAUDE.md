@@ -6,34 +6,61 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **ServerCraft**: a launcher that runs a dedicated, modded Minecraft server for
 **Vault Hunters Third Edition Remastered** in a container, so friends can join over the
-internet. It reads the owner's CurseForge instance, generates the container setup and
-handles the server's lifecycle (init, up, down, status, logs, console, backup, restore,
-update).
+internet. The server is built from the pack's official server files, resolved by numeric
+CurseForge IDs; the owner's CurseForge instance is an optional extra, read to pick up
+mods added on top of the pack. The launcher generates the container setup and handles
+the server's lifecycle (init, up, down, status, logs, console, backup, restore, update).
+It runs on Linux, Windows and macOS: a friend hosts the same pack just by running the
+app.
 
-**Status (2026-12-21): planning only.** The work items are GitHub issues #1–#10 in
-`LRobles917/ServerCraft` (private). Start with #1 (the spike); each issue lists what
-blocks it. Replace this section with the real structure as code lands.
+**Status (2026-12-21): planning; the spike (#1) passed.** The work items are GitHub
+issues #1–#11 in `LRobles917/ServerCraft` (private). The spike's findings are in
+`docs/spike-findings.md` (`lr1-sc`); #2 (the launcher scaffold) is the first code issue
+and nothing blocks it. Replace this section with the real structure as code lands.
 
 ## Decisions so far
 
-- **Launcher:** a Java CLI app plus a small `servercraft.sh` bootstrap that checks for
-  Java and a container runtime, builds the app if needed and passes its arguments through.
-  Gradle (Kotlin DSL, wrapper 9.8.0), Java 25 toolchain, JUnit 6 via the BOM, package
+- **Launcher (window chosen 2026-12-21):** a JavaFX desktop app that runs on Linux,
+  Windows and macOS. Small bootstrap scripts (`servercraft.sh`, `servercraft.bat`) check
+  for Java 25+ and open the app; the container-runtime check lives in the app (#5),
+  because the runtime differs per OS. The window covers setup (API key, name, whitelist),
+  the RAM
+  setting (#10), Start/Stop, status, a live log and a console (#5). A `--headless` mode
+  drives the same services for starting on boot (#8). Each screen is a `Screen` with its
+  own `Service` (no JavaFX imports). Gradle (Kotlin DSL, wrapper 9.8.0), Java 25 toolchain,
+  JavaFX 25 via `org.openjfx.javafxplugin`, JUnit 6 via the BOM, module and package
   `io.github.lrobles917.servercraft`, application name `servercraft`. Same setup as
   `~/Projects/gtaiv-happinessmp/app`.
-- **Runtime (confirmed 2026-12-21):** Compose, run with Podman (`podman compose` →
-  podman-compose 1.6.0). Docker also works with the same file. Kubernetes is an optional
-  later target (#9), generated from the same settings model.
-- **Server image:** `itzg/minecraft-server:java17`. CurseForge doesn't link a server pack
-  to this release, but file `10203038` (`…-4.0.3-server-files.zip`, 297 MB, parent file
-  `10203019`) is the pack team's official server files. #1 decides between that zip and
-  `TYPE=AUTO_CURSEFORGE` (built from the client manifest, with known client-only mods left out).
-- **Mod source:** CurseForge API key, stored only in `.env`.
+- **Cross-platform hosting (decided 2026-12-21):** the friend who hosts is not on Linux.
+  The app detects the container runtime per OS (Podman or Docker on Linux; Docker Desktop
+  with WSL2 on Windows; Docker Desktop on macOS), uses per-OS data directories (#2),
+  ships installers per OS (#11), and works with no CurseForge instance: the pack is
+  built in by numeric IDs (#3) and setup asks for the user's own API key.
+- **Runtime (confirmed 2026-12-21):** Compose, run with Podman on Linux
+  (`podman compose` → podman-compose 1.6.0). On Windows and macOS the same file runs
+  under Docker Desktop's `docker compose`; the app writes mount options per OS (`:Z` only
+  on Linux, where SELinux is enforcing). Kubernetes is an optional later target (#9),
+  generated from the same settings model.
+- **Server image (decided in #1):** `itzg/minecraft-server:java17` with `TYPE=FORGE`
+  and the pack team's **official server-files zip** as `GENERIC_PACK`. For 4.0.3 that is
+  file `10203038`, which the instance records as `alternateFileId`.
+  `TYPE=AUTO_CURSEFORGE` does not work with the owner's key. Details and the working
+  setup: `docs/spike-findings.md`, `spike/route-a.compose.yaml`.
+- **World type (decided 2026-12-21): Sky Vaults** — `LEVEL_TYPE=the_vault:sky_vaults`,
+  verified on a fresh world in the spike (~60 s to `Done`; the world's `level.dat`
+  records the generator). It only matters when the world is first created.
+- **Mod source:** CurseForge API key, stored only in `.env`. The key gets 403 on CurseForge
+  **search**, so always refer to projects and files by **numeric ID, never by slug**
+  (e.g. `CURSEFORGE_FILES=274259:5141758` for Carry On). The pack definition is
+  built in (project `1503412`, pack file `10203019`, server files `10203038`, both-sides
+  mods `274259:5141758` and `1023364:5766975`), so a friend with no CurseForge instance
+  hosts the same server (#3).
 - **Players:** friends over the internet, so the server is whitelisted, in online mode,
   and never publishes RCON. See #8.
 - **Memory (#10):** a value the owner sees and can change before every launch. By default
-  it is suggested from free RAM: `MemAvailable` minus 2 GB, rounded down and clamped to
-  4–12 GB. If free RAM can't be read, it is 8 GB. Priority: `--memory` flag, then the
+  it is suggested from free RAM: `MemAvailable` minus 3 GB, rounded down and clamped to
+  4–12 GB. The container is capped at the heap + 2 GB; the JVM uses about 1.1 GiB above
+  the heap when idle. If free RAM can't be read, it is 8 GB. Priority: `--memory` flag, then the
   `SERVERCRAFT_MEMORY` env var, then `server.memory` in the settings file (unless `auto`),
   then the suggestion.
 
@@ -44,9 +71,13 @@ blocks it. Replace this section with the real structure as code lands.
 - Pack 4.0.3: CurseForge project `1503412`, file `10203019`. Forge `40.3.11`, Minecraft
   `1.18.2`, so the server needs Java 17 (the container provides it).
 - `minecraftinstance.json` (installed mods, loader) and `manifest.json` (the pack's 162 mods)
-  are the inputs. Five mods were added on top of the pack: Carry On (needed on the server
-  too), Armor Auto Swap, Automatic Tool Swap and JJElytraSwap (client-side), and the Solas
-  shaderpack (client-only).
+  are the inputs. Five mods were added on top of the pack: Carry On and Armor Auto Swap
+  (both sides: Forge refuses the login if the server lacks Armor Auto Swap, as found in
+  #1), Automatic Tool Swap and JJElytraSwap (client-only), and the Solas shaderpack
+  (client-only).
+- `scripts/` (42 CraftTweaker `.zs` files in 4.0.3) must be on the server and identical
+  to the clients'. The server-files zip includes it. CurseForge profile codes drop it, so
+  never rely on one to give a client its scripts.
 - Simple Voice Chat is in the pack: the server needs **UDP 24454** as well as
   **TCP 25565**.
 - Never write to the instance. ServerCraft only reads it.
@@ -57,13 +88,15 @@ blocks it. Replace this section with the real structure as code lands.
 - SELinux is enforcing: bind mounts need the `:Z` label.
 - Host Java is 25, which runs the launcher, not the server.
 - 31 GiB RAM shared with the desktop (and the game client, if played on the same machine).
+- The friend who may host instead is **not on Linux** (Windows, possibly macOS), so
+  nothing may assume Linux (#11).
 
 ## Secrets and data
 
 - `.env` holds `CF_API_KEY` and the RCON password. It is gitignored, written with mode
   600, and never overwritten once it exists. CurseForge keys contain `$`, so the key is
-  written single-quoted (`CF_API_KEY='…'`), which Compose reads literally; #1 confirms
-  podman-compose does too. Never print the key, and never put it in an issue, commit
+  written single-quoted (`CF_API_KEY='…'`), which Compose and podman-compose 1.6.0 read
+  literally (checked in #1). Never print the key, and never put it in an issue, commit
   or log.
 - `data/` (world, mods, configs) and `backups/` are runtime state and are gitignored.
 

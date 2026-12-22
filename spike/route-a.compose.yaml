@@ -1,0 +1,42 @@
+# Spike route A (#1): the pack team's official server files, CurseForge file 10203038.
+#
+# Run from the repo root:
+#   podman compose --env-file .env -f spike/route-a.compose.yaml up -d
+#
+# Ports are bound to 127.0.0.1 so only this PC can join while this is a spike.
+# World data lives outside the repo, in ~/.local/share/servercraft/spike/route-a.
+name: servercraft-spike-a
+
+services:
+  minecraft:
+    image: docker.io/itzg/minecraft-server:java17
+    container_name: servercraft-spike-a
+    environment:
+      EULA: "TRUE"
+      TYPE: FORGE
+      VERSION: "1.18.2"
+      FORGE_VERSION: "40.3.11"
+      # The official server-files zip, unpacked into /data on first start.
+      GENERIC_PACK: /packs/server-files.zip
+      # The owner's additions that have to be on both sides: Carry On, and Armor Auto Swap
+      # (without it Forge refuses the login with "mismatched mod channel list").
+      CF_API_KEY: ${CF_API_KEY}
+      # Numeric project:file IDs. This API key may not use CurseForge search (403),
+      # so slugs such as "carry-on" cannot be resolved.
+      CURSEFORGE_FILES: "274259:5141758,1023364:5766975"
+      MEMORY: 6G
+      USE_AIKAR_FLAGS: "TRUE"
+      # What vh-setup-unix.sh writes into server.properties.
+      ALLOW_FLIGHT: "TRUE"
+      LEVEL_TYPE: default
+      MOTD: "ServerCraft spike A - Vault Hunters 3 Remastered 4.0.3"
+      ONLINE_MODE: "TRUE"
+    mem_limit: 8g
+    stop_grace_period: 2m
+    ports:
+      - "127.0.0.1:25565:25565/tcp"
+      - "127.0.0.1:24454:24454/udp"
+    volumes:
+      - ${HOME}/.local/share/servercraft/spike/route-a:/data:Z
+      - ${HOME}/.cache/servercraft/downloads/10203038/server-files.zip:/packs/server-files.zip:ro,Z
+    restart: "no"
