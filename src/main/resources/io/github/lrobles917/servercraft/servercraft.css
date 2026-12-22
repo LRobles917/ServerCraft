@@ -12,6 +12,7 @@
     -sc-border-hover: #a5b4f2;
     -sc-text: #1f2733;
     -sc-muted: #5b6472;
+    -sc-placeholder: #8a93a1;
     -sc-accent: #3b5bdb;
     -sc-accent-hover: #364fc7;
     -sc-accent-pressed: #2f44ad;
@@ -49,6 +50,7 @@
     -sc-border-hover: #5c6fd6;
     -sc-text: #e6e9ef;
     -sc-muted: #a3acba;
+    -sc-placeholder: #8b95a5;
     -sc-accent: #5c7cfa;
     -sc-accent-hover: #4c6ef5;
     -sc-accent-pressed: #4263eb;
@@ -125,6 +127,12 @@
 .text-area,
 .password-field {
     -fx-background-radius: 6;
+}
+
+/* The grey hint inside an empty field. JavaFX's default is a shade darker than the
+   field, which vanishes on dark fields, so each theme sets its own. */
+.text-input {
+    -fx-prompt-text-fill: -sc-placeholder;
 }
 
 .primary-button {
