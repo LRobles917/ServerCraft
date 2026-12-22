@@ -1,0 +1,10 @@
+# Template only: run ./servercraft.sh --install-menu-entry to write a copy with the
+# real paths into ~/.local/share/applications.
+[Desktop Entry]
+Type=Application
+Name=ServerCraft
+Comment=Run the Vault Hunters Third Edition Remastered server in a container
+Exec=@SCRIPT@
+Path=@DIRECTORY@
+Terminal=false
+Categories=Game;Utility;
