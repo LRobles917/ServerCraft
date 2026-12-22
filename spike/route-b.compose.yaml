@@ -1,0 +1,42 @@
+# Spike route B (#1): the image builds the server from the client modpack zip
+# (CurseForge file 10203019) and leaves out mods it knows are client-only.
+#
+# Run from the repo root:
+#   podman compose --env-file .env -f spike/route-b.compose.yaml up -d
+#
+# Ports are bound to 127.0.0.1 so only this PC can join while this is a spike.
+# World data lives outside the repo, in ~/.local/share/servercraft/spike/route-b.
+name: servercraft-spike-b
+
+services:
+  minecraft:
+    image: docker.io/itzg/minecraft-server:java17
+    container_name: servercraft-spike-b
+    environment:
+      EULA: "TRUE"
+      TYPE: AUTO_CURSEFORGE
+      CF_API_KEY: ${CF_API_KEY}
+      # CF_SLUG alone would need CurseForge search, which this key may not use (403), so
+      # the client pack zip (file 10203019) is downloaded by ID and given to the image.
+      # The image still insists on a slug next to the zip.
+      CF_SLUG: vault-hunters-third-edition-remastered
+      CF_MODPACK_ZIP: /packs/client-pack.zip
+      # Carry On is one of the owner's additions and is needed on both sides.
+      # Numeric project:file IDs. This API key may not use CurseForge search (403),
+      # so slugs such as "carry-on" cannot be resolved.
+      CURSEFORGE_FILES: "274259:5141758"
+      MEMORY: 6G
+      USE_AIKAR_FLAGS: "TRUE"
+      ALLOW_FLIGHT: "TRUE"
+      LEVEL_TYPE: default
+      MOTD: "ServerCraft spike B - Vault Hunters 3 Remastered 4.0.3"
+      ONLINE_MODE: "TRUE"
+    mem_limit: 8g
+    stop_grace_period: 2m
+    ports:
+      - "127.0.0.1:25565:25565/tcp"
+      - "127.0.0.1:24454:24454/udp"
+    volumes:
+      - ${HOME}/.local/share/servercraft/spike/route-b:/data:Z
+      - ${HOME}/.cache/servercraft/downloads/10203019/client-pack.zip:/packs/client-pack.zip:ro,Z
+    restart: "no"
