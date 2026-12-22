@@ -5,6 +5,7 @@
 module io.github.lrobles917.servercraft {
     requires transitive javafx.graphics;
     requires javafx.controls;
+    requires java.net.http;
 
     exports io.github.lrobles917.servercraft to javafx.graphics;
 }

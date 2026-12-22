@@ -1,5 +1,7 @@
 package io.github.lrobles917.servercraft.json;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -13,7 +15,7 @@ import java.util.Set;
 public record JsonObject(Map<String, JsonValue> values) implements JsonValue {
 
     public JsonObject {
-        values = Map.copyOf(values);
+        values = Collections.unmodifiableMap(new LinkedHashMap<>(values));
     }
 
     /**

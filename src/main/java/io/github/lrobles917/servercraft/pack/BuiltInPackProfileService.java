@@ -1,6 +1,7 @@
 package io.github.lrobles917.servercraft.pack;
 
 import java.util.List;
+import java.util.Optional;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
@@ -37,6 +38,11 @@ public final class BuiltInPackProfileService implements Service {
     static final int SERVER_FILES_FILE_ID = 10203038;
 
     /**
+     * The SHA-1 CurseForge records for that zip (verified during the spike).
+     */
+    static final String SERVER_FILES_SHA1 = "a159891b8ac75dbca806250388b4ab4f04f82442";
+
+    /**
      * @return the built-in 4.0.3 pack profile; always a success
      */
     public OperationResult<PackProfile> getPackProfile() {
@@ -44,6 +50,7 @@ public final class BuiltInPackProfileService implements Service {
                 PACK_PROJECT_ID,
                 PACK_FILE_ID,
                 SERVER_FILES_FILE_ID,
+                Optional.of(SERVER_FILES_SHA1),
                 PACK_NAME,
                 "4.0.3",
                 "1.18.2",
