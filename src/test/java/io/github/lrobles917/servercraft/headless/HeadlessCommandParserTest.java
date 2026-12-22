@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.OptionalInt;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
 import org.junit.jupiter.api.Test;
@@ -19,17 +20,17 @@ class HeadlessCommandParserTest {
         final HeadlessCommandParser parser = new HeadlessCommandParser();
 
         for (final HeadlessCommand command : HeadlessCommand.values()) {
-            final OperationResult<HeadlessCommand> result =
+            final OperationResult<HeadlessInvocation> result =
                     parser.parse(List.of(command.getCommandLineName()));
 
             assertTrue(result.isSuccess(), command.getCommandLineName() + " should parse");
-            assertEquals(command, result.getValue());
+            assertEquals(new HeadlessInvocation(command, OptionalInt.empty()), result.getValue());
         }
     }
 
     @Test
     void noArgumentsIsAUsageError() {
-        final OperationResult<HeadlessCommand> result = new HeadlessCommandParser().parse(List.of());
+        final OperationResult<HeadlessInvocation> result = new HeadlessCommandParser().parse(List.of());
 
         assertTrue(result.isFailure());
         assertTrue(result.getError().getSuggestedAction()
@@ -38,7 +39,7 @@ class HeadlessCommandParserTest {
 
     @Test
     void tooManyArgumentsIsAUsageError() {
-        final OperationResult<HeadlessCommand> result =
+        final OperationResult<HeadlessInvocation> result =
                 new HeadlessCommandParser().parse(List.of("status", "extra"));
 
         assertTrue(result.isFailure());
@@ -46,10 +47,33 @@ class HeadlessCommandParserTest {
 
     @Test
     void unknownCommandIsAUsageError() {
-        final OperationResult<HeadlessCommand> result =
+        final OperationResult<HeadlessInvocation> result =
                 new HeadlessCommandParser().parse(List.of("restart"));
 
         assertTrue(result.isFailure());
         assertTrue(result.getError().getErrorMessage().contains("restart"));
+    }
+
+    @Test
+    void upTakesAMemoryAmountInEitherForm() {
+        final HeadlessCommandParser parser = new HeadlessCommandParser();
+
+        assertEquals(new HeadlessInvocation(HeadlessCommand.UP, OptionalInt.of(10)),
+                parser.parse(List.of("up", "--memory", "10G")).getValue());
+        assertEquals(new HeadlessInvocation(HeadlessCommand.UP, OptionalInt.of(9)),
+                parser.parse(List.of("--memory=9g", "up")).getValue());
+    }
+
+    @Test
+    void aBadMemoryFlagIsAUsageError() {
+        final HeadlessCommandParser parser = new HeadlessCommandParser();
+
+        assertTrue(parser.parse(List.of("up", "--memory")).isFailure());
+        assertTrue(parser.parse(List.of("up", "--memory", "lots")).isFailure());
+        assertTrue(parser.parse(List.of("up", "--memory", "64G")).isFailure());
+        final OperationResult<HeadlessInvocation> statusWithMemory =
+                parser.parse(List.of("status", "--memory", "8G"));
+        assertTrue(statusWithMemory.isFailure());
+        assertTrue(statusWithMemory.getError().getErrorMessage().contains("only applies to up"));
     }
 }

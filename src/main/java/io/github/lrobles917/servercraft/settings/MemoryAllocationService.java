@@ -3,6 +3,8 @@ package io.github.lrobles917.servercraft.settings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -52,7 +54,18 @@ public final class MemoryAllocationService implements Service {
     /**
      * The largest amount a flag or setting may name; anything above is refused as a typo.
      */
-    static final int LARGEST_ALLOWED_GIGABYTES = 32;
+    public static final int LARGEST_ALLOWED_GIGABYTES = 32;
+
+    /**
+     * Below this Vault Hunters is likely to lag or crash; Start warns.
+     */
+    public static final int COMFORTABLE_MINIMUM_GIGABYTES = 6;
+
+    /**
+     * The container's memory cap is the heap plus this much (the JVM's own use beyond
+     * the heap), so an amount "fits" when heap + this is free.
+     */
+    public static final int CONTAINER_OVERHEAD_GIGABYTES = 2;
 
     private static final Pattern MEM_AVAILABLE_LINE =
             Pattern.compile("MemAvailable:\\s+(\\d+)\\s+kB");
@@ -83,7 +96,8 @@ public final class MemoryAllocationService implements Service {
         if (memAvailableKiB.isEmpty()) {
             return OperationResult.success(new MemoryAllocation(
                     FALLBACK_GIGABYTES,
-                    "couldn't read free memory, so the default of " + FALLBACK_GIGABYTES + " GB is used"));
+                    "couldn't read free memory, so the default of " + FALLBACK_GIGABYTES + " GB is used",
+                    MemorySource.FALLBACK));
         }
         return OperationResult.success(suggestFromMemAvailableKiB(memAvailableKiB.getAsLong()));
     }
@@ -108,21 +122,51 @@ public final class MemoryAllocationService implements Service {
         Objects.requireNonNull(commandLineGigabytes, "commandLineGigabytes");
         if (commandLineGigabytes.isPresent()) {
             return OperationResult.success(new MemoryAllocation(
-                    commandLineGigabytes.getAsInt(), "set by --memory"));
+                    commandLineGigabytes.getAsInt(), "set by --memory", MemorySource.COMMAND_LINE));
         }
         final String environmentValue = environment.getOrDefault("SERVERCRAFT_MEMORY", "");
         if (!environmentValue.isBlank()) {
             final OptionalInt parsedEnvironmentGigabytes = parseGigabytes(environmentValue);
             if (parsedEnvironmentGigabytes.isPresent()) {
                 return OperationResult.success(new MemoryAllocation(
-                        parsedEnvironmentGigabytes.getAsInt(), "set by SERVERCRAFT_MEMORY"));
+                        parsedEnvironmentGigabytes.getAsInt(), "set by SERVERCRAFT_MEMORY",
+                        MemorySource.ENVIRONMENT));
             }
         }
         if (settingsMemoryGigabytes.isPresent()) {
             return OperationResult.success(new MemoryAllocation(
-                    settingsMemoryGigabytes.get(), "set in the settings"));
+                    settingsMemoryGigabytes.get(), "chosen by you", MemorySource.SETTINGS));
         }
         return suggestMemoryAllocation();
+    }
+
+    /**
+     * Checks a heap size against this machine right now: does heap + the container's
+     * overhead fit in the free RAM, and is it at least the comfortable minimum? Both the
+     * window (live, under the RAM control) and Start's preflight use this.
+     *
+     * @param gigabytes the heap size to check
+     * @return the concerns, empty when the amount is fine; free RAM that can't be read
+     *         raises no "may not fit" concern
+     */
+    public List<MemoryConcern> findMemoryConcerns(final int gigabytes) {
+        final List<MemoryConcern> concerns = new ArrayList<>();
+        final OptionalLong memAvailableKiB = getMemAvailableKiB();
+        if (memAvailableKiB.isPresent()) {
+            final long freeGigabytes = memAvailableKiB.getAsLong() / (1024L * 1024L);
+            if (gigabytes + CONTAINER_OVERHEAD_GIGABYTES > freeGigabytes) {
+                concerns.add(new MemoryConcern(
+                        gigabytes + " GB of RAM may not fit: only about " + freeGigabytes + " GB is free.",
+                        "Close the game client, lower the memory in the server screen, or continue anyway."));
+            }
+        }
+        if (gigabytes < COMFORTABLE_MINIMUM_GIGABYTES) {
+            concerns.add(new MemoryConcern(
+                    "Vault Hunters is likely to lag or crash below " + COMFORTABLE_MINIMUM_GIGABYTES
+                            + " GB (" + gigabytes + " GB chosen).",
+                    "Raise the memory in the server screen if this PC has room."));
+        }
+        return List.copyOf(concerns);
     }
 
     /**
@@ -165,14 +209,15 @@ public final class MemoryAllocationService implements Service {
                 MAXIMUM_GIGABYTES);
         return new MemoryAllocation(
                 suggested,
-                "suggested from %.1f GB free".formatted(availableGigabytes));
+                "suggested from %.1f GB free".formatted(availableGigabytes),
+                MemorySource.SUGGESTED);
     }
 
     /**
      * @param value a memory amount like "8", "8G" or "8g"
      * @return the gigabytes, or empty when the text names no sane amount
      */
-    static OptionalInt parseGigabytes(final String value) {
+    public static OptionalInt parseGigabytes(final String value) {
         final String trimmedValue = value.trim();
         final String digitsOnly = trimmedValue.endsWith("G") || trimmedValue.endsWith("g")
                 ? trimmedValue.substring(0, trimmedValue.length() - 1)

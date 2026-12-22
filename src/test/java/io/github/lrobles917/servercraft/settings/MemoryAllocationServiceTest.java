@@ -3,6 +3,7 @@ package io.github.lrobles917.servercraft.settings;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -68,6 +69,7 @@ class MemoryAllocationServiceTest {
         assertTrue(suggestionResult.isSuccess());
         assertEquals(8, suggestionResult.getValue().gigabytes());
         assertTrue(suggestionResult.getValue().reason().contains("couldn't read free memory"));
+        assertEquals(MemorySource.FALLBACK, suggestionResult.getValue().source());
     }
 
     @Test
@@ -87,7 +89,8 @@ class MemoryAllocationServiceTest {
         final OperationResult<MemoryAllocation> settingsResult = service.resolveMemoryAllocation(
                 Optional.of(6), Map.of(), OptionalInt.empty());
         assertEquals(6, settingsResult.getValue().gigabytes());
-        assertEquals("set in the settings", settingsResult.getValue().reason());
+        assertEquals("chosen by you", settingsResult.getValue().reason());
+        assertEquals(MemorySource.SETTINGS, settingsResult.getValue().source());
 
         // 1 KiB available, clamped up to the 4 GB minimum.
         final OperationResult<MemoryAllocation> suggestionResult = service.resolveMemoryAllocation(
@@ -114,5 +117,37 @@ class MemoryAllocationServiceTest {
         assertEquals(OptionalInt.empty(), MemoryAllocationService.parseGigabytes("0"));
         assertEquals(OptionalInt.empty(), MemoryAllocationService.parseGigabytes("64"));
         assertEquals(OptionalInt.empty(), MemoryAllocationService.parseGigabytes("eight"));
+    }
+
+    @Test
+    void anAmountThatFitsAndIsComfortableRaisesNoConcern() {
+        // 11.2 GB free: 8 GB + the container's 2 GB fits.
+        final MemoryAllocationService service = new MemoryAllocationService(() -> "MemAvailable: 11739612 kB");
+
+        assertEquals(List.of(), service.findMemoryConcerns(8));
+    }
+
+    @Test
+    void anAmountLargerThanFreeRaisesAConcern() {
+        final MemoryAllocationService service = new MemoryAllocationService(() -> "MemAvailable: 11739612 kB");
+
+        final List<MemoryConcern> concerns = service.findMemoryConcerns(10);
+
+        assertEquals(1, concerns.size());
+        assertEquals("10 GB of RAM may not fit: only about 11 GB is free.", concerns.getFirst().message());
+    }
+
+    @Test
+    void anAmountBelowSixGigabytesRaisesAConcern() {
+        final List<MemoryConcern> concerns = new MemoryAllocationService(() -> "MemAvailable: 31000000 kB")
+                .findMemoryConcerns(5);
+
+        assertEquals(1, concerns.size());
+        assertTrue(concerns.getFirst().message().contains("below 6 GB (5 GB chosen)"));
+    }
+
+    @Test
+    void unreadableFreeMemoryRaisesNoFitConcern() {
+        assertEquals(List.of(), new MemoryAllocationService(() -> null).findMemoryConcerns(12));
     }
 }

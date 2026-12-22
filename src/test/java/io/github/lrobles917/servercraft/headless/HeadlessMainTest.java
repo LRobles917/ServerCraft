@@ -19,6 +19,8 @@ import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.runtime.CommandOutput;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
+import io.github.lrobles917.servercraft.settings.ServerSettings;
+import io.github.lrobles917.servercraft.settings.SettingsFileService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -117,6 +119,26 @@ class HeadlessMainTest {
         assertEquals(0, runCapturing("down", output));
 
         assertTrue(output.toString().contains("stopped: the world was saved."));
+    }
+
+    @Test
+    void upWhileTheServerRunsChangesNothing() {
+        appPaths();
+        assertTrue(new SettingsFileService().writeSettings(
+                configDirectory.resolve("servercraft/server.json"), ServerSettings.defaultSettings()).isSuccess());
+        answersByCommand.put("podman --version", new CommandOutput(0, "podman version 6.2.1"));
+        answersByCommand.put("podman inspect --format {{.State.Running}} servercraft",
+                new CommandOutput(0, "true"));
+        final ByteArrayOutputStream outputBytes = new ByteArrayOutputStream();
+
+        final int exitCode = HeadlessMain.run(List.of("up", "--memory", "10G"), appPaths(),
+                new PrintStream(outputBytes, true, StandardCharsets.UTF_8), runner());
+
+        final String output = outputBytes.toString(StandardCharsets.UTF_8);
+        assertEquals(0, exitCode, output);
+        assertTrue(output.contains("already running"), output);
+        assertTrue(Files.notExists(dataDirectory.resolve("servercraft/compose.yaml")),
+                "a running server's compose.yaml must not be rewritten");
     }
 
     @Test

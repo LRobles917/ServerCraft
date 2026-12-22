@@ -20,7 +20,7 @@ class ServerCraftCodeRulesTest {
 
     private static final Set<String> UI_CLASS_FILES =
             Set.of("ServerCraftApplication.java", "Screen.java", "ErrorReporter.java",
-                    "ScreenNavigator.java", "ThemeSwitcher.java");
+                    "ScreenNavigator.java", "ThemeSwitcher.java", "MemoryControl.java");
 
     private static List<Path> getMainSourceFiles() throws IOException {
         final Path mainSourceDirectory = Path.of(System.getProperty("servercraft.mainSourceDirectory"));

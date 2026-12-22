@@ -82,7 +82,7 @@ public final class SetupService implements Service {
         }
         final ResolvedPack pack = packResult.getValue();
         if (!pack.unknownMods().isEmpty()) {
-            return OperationResult.failure(createUnknownModsError(pack.unknownMods()));
+            return OperationResult.failure(PackResolutionService.createUnknownModsError(pack.unknownMods()));
         }
         final OperationResult<Void> envWriteResult = storeApiKey(curseForgeApiKey);
         if (envWriteResult.isFailure()) {
@@ -134,7 +134,7 @@ public final class SetupService implements Service {
         }
         final ResolvedPack pack = packResult.getValue();
         if (!pack.unknownMods().isEmpty()) {
-            return OperationResult.failure(createUnknownModsError(pack.unknownMods()));
+            return OperationResult.failure(PackResolutionService.createUnknownModsError(pack.unknownMods()));
         }
         final InstanceInfo instance = instanceResult.getValue();
         final Set<Integer> serverProjectIds = pack.serverMods().stream()
@@ -161,19 +161,6 @@ public final class SetupService implements Service {
             }
         }
         return OperationResult.success(summary.toString());
-    }
-
-    private static UserFacingError createUnknownModsError(final List<ModReference> unknownMods) {
-        final String unknownNames = unknownMods.stream()
-                .map(unknownMod -> unknownMod.displayName() + " (" + unknownMod.projectId() + ")")
-                .collect(Collectors.joining(", "));
-        return new UserFacingError(
-                "Mods need classifying",
-                "These added mods are in no side list, so ServerCraft cannot tell"
-                        + " whether friends need them too: " + unknownNames + ".",
-                "",
-                "Add them to mod-sides.json in ServerCraft's config folder"
-                        + " (\"both\", \"client\", \"server\" or \"shaderpack\"), then save again.");
     }
 
     private OperationResult<Void> storeApiKey(final String curseForgeApiKey) {

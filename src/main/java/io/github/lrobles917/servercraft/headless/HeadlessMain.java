@@ -2,8 +2,11 @@ package io.github.lrobles917.servercraft.headless;
 
 import java.io.PrintStream;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.OptionalInt;
 
+import io.github.lrobles917.servercraft.compose.ComposeWriterService;
 import io.github.lrobles917.servercraft.compose.EnvFileService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.core.OperationResult;
@@ -22,6 +25,8 @@ import io.github.lrobles917.servercraft.server.PreflightService;
 import io.github.lrobles917.servercraft.server.ServerLogTailer;
 import io.github.lrobles917.servercraft.server.ServerStatusDetail;
 import io.github.lrobles917.servercraft.server.ServerStatusService;
+import io.github.lrobles917.servercraft.server.StartPreparationService;
+import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.SettingsFileService;
@@ -70,15 +75,16 @@ public final class HeadlessMain {
         Objects.requireNonNull(appPaths, "appPaths");
         Objects.requireNonNull(output, "output");
         Objects.requireNonNull(commandRunner, "commandRunner");
-        final OperationResult<HeadlessCommand> parseResult = new HeadlessCommandParser().parse(arguments);
+        final OperationResult<HeadlessInvocation> parseResult = new HeadlessCommandParser().parse(arguments);
         if (parseResult.isFailure()) {
             printError(output, parseResult.getError());
             return 2;
         }
         final HostPaths hostPaths = new HostPaths(appPaths.getDataDirectory(), appPaths.getCacheDirectory());
-        return switch (parseResult.getValue()) {
+        final HeadlessInvocation invocation = parseResult.getValue();
+        return switch (invocation.command()) {
             case STATUS -> runStatus(appPaths, hostPaths, commandRunner, output);
-            case UP -> runUp(appPaths, hostPaths, commandRunner, output);
+            case UP -> runUp(appPaths, hostPaths, commandRunner, invocation.memoryFlagGigabytes(), output);
             case DOWN -> runDown(hostPaths, commandRunner, output);
             case LOGS -> runLogs(hostPaths, commandRunner, output);
             case BACKUP -> {
@@ -123,6 +129,7 @@ public final class HeadlessMain {
             final AppPathsService appPaths,
             final HostPaths hostPaths,
             final CommandRunner commandRunner,
+            final OptionalInt memoryFlagGigabytes,
             final PrintStream output) {
         final OperationResult<ServerSettings> settingsResult = new SettingsFileService()
                 .readSettings(appPaths.getConfigDirectory().resolve("server.json"));
@@ -131,12 +138,22 @@ public final class HeadlessMain {
             return 1;
         }
         final ServerSettings settings = settingsResult.getValue();
+        final OperationResult<ContainerCommandService> runningCheckCommands =
+                containerCommands(hostPaths, commandRunner);
+        if (runningCheckCommands.isSuccess()) {
+            final OperationResult<Boolean> runningResult = runningCheckCommands.getValue().isContainerRunning();
+            if (runningResult.isSuccess() && runningResult.getValue()) {
+                output.println("up: the server is already running. A new amount of RAM applies"
+                        + " after down, then up.");
+                return 0;
+            }
+        }
         final OperationResult<PreflightReport> preflightResult = new PreflightService(
                 new ContainerRuntimeService(commandRunner),
                 new EnvFileService(),
                 new MemoryAllocationService(),
                 new PackResolutionService())
-                .runPreflight(settings, hostPaths);
+                .runPreflight(settings, hostPaths, memoryFlagGigabytes);
         if (preflightResult.isFailure()) {
             printError(output, preflightResult.getError());
             return 1;
@@ -160,6 +177,19 @@ public final class HeadlessMain {
             printError(output, commandsResult.getError());
             return 1;
         }
+        final OperationResult<MemoryAllocation> memoryResult = new StartPreparationService(
+                hostPaths,
+                new ComposeWriterService(isLinux()),
+                new MemoryAllocationService(),
+                new PackResolutionService(),
+                System.getenv())
+                .prepareComposeFile(settings, memoryFlagGigabytes);
+        if (memoryResult.isFailure()) {
+            printError(output, memoryResult.getError());
+            return 1;
+        }
+        output.println("memory: " + memoryResult.getValue().gigabytes() + " GB ("
+                + memoryResult.getValue().reason() + ")");
         output.println("ensuring the pack's server-files zip is cached and verified...");
         final OperationResult<String> keyResult = new EnvFileService()
                 .readCurseForgeApiKey(hostPaths.serverDataDirectory().resolve(".env"));
@@ -255,5 +285,9 @@ public final class HeadlessMain {
 
     private HeadlessMain() {
         throw new AssertionError("not instantiable");
+    }
+
+    private static boolean isLinux() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux");
     }
 }

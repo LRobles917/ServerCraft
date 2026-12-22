@@ -14,8 +14,8 @@ It runs on Linux, Windows and macOS: a friend hosts the same pack just by runnin
 app.
 
 **Status (2026-12-22): #1 (spike), #2 (launcher scaffold), #3 (pack profile +
-instance reading), #4 (settings + Compose generation) and #5 (the window: setup and
-server screens) done.** The work items are
+instance reading), #4 (settings + Compose generation), #5 (the window: setup and
+server screens) and #10 (the RAM control) done.** The work items are
 GitHub issues #1–#11 in `LRobles917/ServerCraft` (private). The repo root is the Gradle
 project: `./servercraft.sh` opens the window, or runs `--headless
 <up|down|status|logs|backup>` (backup arrives with #6); core types live in
@@ -27,8 +27,7 @@ settings model and the RAM rules in `settings`, the Compose/env writers in `comp
 server-files downloader in `download`, container-runtime detection in `runtime`, the
 container commands, preflight and whitelist sync in `server`, the theme preference in
 `theme`, and the window plumbing (screen navigator, theme switcher) in `ui`. Next up:
-#10 (the RAM control is already on the server screen; check it against the issue and
-close it), then #8 (friends over the internet).
+#8 (friends over the internet).
 
 ## Decisions so far
 
@@ -81,7 +80,10 @@ close it), then #8 (friends over the internet).
   and never publishes RCON. See #8.
 - **Memory (#10):** a value the owner sees and can change before every launch. By default
   it is suggested from free RAM: `MemAvailable` minus 3 GB, rounded down and clamped to
-  4–12 GB. The container is capped at the heap + 2 GB; the JVM uses about 1.1 GiB above
+  4–12 GB. Every Start (window or headless) re-reads free RAM and rewrites `compose.yaml`
+  (`StartPreparationService`), so the container runs with the amount the owner just saw;
+  `--headless up --memory <n>G` wins over everything, and `up` on a running server
+  changes nothing. The container is capped at the heap + 2 GB; the JVM uses about 1.1 GiB above
   the heap when idle. If free RAM can't be read, it is 8 GB. Priority: `--memory` flag, then the
   `SERVERCRAFT_MEMORY` env var, then `server.memory` in the settings file (unless `auto`),
   then the suggestion.
