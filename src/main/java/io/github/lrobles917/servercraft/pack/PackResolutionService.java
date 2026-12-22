@@ -36,7 +36,7 @@ public final class PackResolutionService implements Service {
         final PackProfile builtInProfile = builtInResult.getValue();
         if (instanceDirectory.isEmpty()) {
             return OperationResult.success(new ResolvedPack(
-                    builtInProfile, builtInProfile.bothSidesMods()));
+                    builtInProfile, builtInProfile.bothSidesMods(), List.of()));
         }
         final OperationResult<InstanceInfo> instanceResult =
                 new InstanceReaderService(instanceDirectory.get()).readInstance();
@@ -73,7 +73,8 @@ public final class PackResolutionService implements Service {
                 instance.minecraftVersion(),
                 instance.forgeVersion(),
                 builtInProfile.bothSidesMods());
-        return OperationResult.success(new ResolvedPack(resolvedProfile, serverMods));
+        return OperationResult.success(new ResolvedPack(resolvedProfile, serverMods,
+                classificationResult.getValue().unknownMods()));
     }
 
     private static void appendWithoutDuplicates(

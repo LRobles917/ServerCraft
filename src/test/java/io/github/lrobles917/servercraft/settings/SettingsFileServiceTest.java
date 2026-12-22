@@ -124,4 +124,17 @@ class SettingsFileServiceTest {
         assertTrue(writeResult.isFailure());
         assertTrue(writeResult.getError().getErrorMessage().contains("must differ"));
     }
+
+    @Test
+    void aPlayerNameThatIsNotAMinecraftNameIsRefused(@TempDir final Path configDirectory) {
+        final ServerSettings settingsWithBadName = new ServerSettings(
+                Optional.empty(), Optional.empty(), WorldType.SKY_VAULTS,
+                25565, 24454, "names", List.of("ItBeRiver", "two words"), List.of(), "normal", 10);
+
+        final OperationResult<Void> writeResult = new SettingsFileService()
+                .writeSettings(configDirectory.resolve("server.json"), settingsWithBadName);
+
+        assertTrue(writeResult.isFailure());
+        assertTrue(writeResult.getError().getErrorMessage().contains("\"two words\" is not a Minecraft name"));
+    }
 }

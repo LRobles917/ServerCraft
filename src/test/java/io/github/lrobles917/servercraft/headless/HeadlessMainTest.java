@@ -4,71 +4,158 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import io.github.lrobles917.servercraft.core.OperationResult;
+import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.runtime.CommandOutput;
+import io.github.lrobles917.servercraft.runtime.CommandRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * {@link HeadlessMain}: {@code status} answers through the status service, bad usage
- * explains itself, and the not-yet-implemented lifecycle commands say so instead of
- * staying silent.
+ * {@link HeadlessMain}: the same services as the window, without JavaFX — status
+ * answers, up blocks on the same preflight, down saves the world, and a missing
+ * runtime is a readable error instead of a stack trace.
  */
 class HeadlessMainTest {
 
-    private static AppPathsService appPathsWithConfigDirectory(final Path configDirectory) {
+    @TempDir
+    Path homeDirectory;
+
+    private Path configDirectory;
+    private Path dataDirectory;
+    private final Map<String, CommandOutput> answersByCommand = new HashMap<>();
+
+    private AppPathsService appPaths() {
+        configDirectory = homeDirectory.resolve("config");
+        dataDirectory = homeDirectory.resolve("data");
         return new AppPathsService(
                 Map.ofEntries(
-                        Map.entry("HOME", configDirectory.toString()),
-                        Map.entry("XDG_CONFIG_HOME", configDirectory.toString())),
-                "Linux", configDirectory);
+                        Map.entry("HOME", homeDirectory.toString()),
+                        Map.entry("XDG_CONFIG_HOME", configDirectory.toString()),
+                        Map.entry("XDG_DATA_HOME", dataDirectory.toString()),
+                        Map.entry("XDG_CACHE_HOME", homeDirectory.resolve("cache").toString()),
+                        Map.entry("XDG_STATE_HOME", homeDirectory.resolve("state").toString())),
+                "Linux", homeDirectory);
     }
 
-    private static String runCapturingOutput(
-            final List<String> arguments, final Path configDirectory) {
-        final ByteArrayOutputStream capturedOutput = new ByteArrayOutputStream();
+    private CommandRunner runner() {
+        return (timeout, command) -> {
+            final CommandOutput answer = answersByCommand.get(String.join(" ", command));
+            if (answer == null) {
+                return OperationResult.failure(new UserFacingError(
+                        "missing", "'" + command.getFirst() + "' is not installed", "", "install it"));
+            }
+            return OperationResult.success(answer);
+        };
+    }
+
+    private int runCapturing(final String commandName, final StringBuilder capturedOutput) {
+        final ByteArrayOutputStream outputBytes = new ByteArrayOutputStream();
         final int exitCode = HeadlessMain.run(
-                arguments,
-                appPathsWithConfigDirectory(configDirectory),
-                new PrintStream(capturedOutput, true, StandardCharsets.UTF_8));
-        assertEquals(0, exitCode, "unexpected exit code; output: " + capturedOutput);
-        return capturedOutput.toString(StandardCharsets.UTF_8);
+                List.of(commandName), appPaths(),
+                new PrintStream(outputBytes, true, StandardCharsets.UTF_8), runner());
+        capturedOutput.append(outputBytes.toString(StandardCharsets.UTF_8));
+        return exitCode;
     }
 
     @Test
-    void statusPrintsTheServerStatus(@TempDir final Path configDirectory) {
-        final String output = runCapturingOutput(List.of("status"), configDirectory);
+    void statusWithoutSetupSaysSo() {
+        final StringBuilder output = new StringBuilder();
 
-        assertTrue(output.startsWith("status: "), "output was: " + output);
-        assertTrue(output.contains("not configured"));
+        assertEquals(0, runCapturing("status", output));
+
+        assertTrue(output.toString().startsWith("status: "));
+        assertTrue(output.toString().contains("not configured"));
     }
 
     @Test
-    void lifecycleCommandsExplainTheyAreNotAvailableYet(@TempDir final Path configDirectory) {
-        for (final String commandName : new String[] {"up", "down", "logs", "backup"}) {
-            final String output = runCapturingOutput(List.of(commandName), configDirectory);
+    void statusWithAStoppedContainerReportsStopped() throws IOException {
+        appPaths();
+        Files.createDirectories(configDirectory.resolve("servercraft"));
+        Files.writeString(configDirectory.resolve("servercraft/server.json"), "{}");
+        answersByCommand.put("podman --version", new CommandOutput(0, "podman version 6.2.1"));
+        answersByCommand.put("podman inspect --format {{.State.Running}} servercraft",
+                new CommandOutput(1, "no such container"));
+        final StringBuilder output = new StringBuilder();
 
-            assertTrue(output.startsWith(commandName + ": not available yet"),
-                    "output for " + commandName + " was: " + output);
-        }
+        assertEquals(0, runCapturing("status", output));
+
+        assertTrue(output.toString().contains("status: stopped"));
     }
 
     @Test
-    void badUsageReturnsExitCodeTwoAndPrintsTheUsage(@TempDir final Path configDirectory) {
-        final ByteArrayOutputStream capturedOutput = new ByteArrayOutputStream();
+    void downWithoutARuntimeIsAReadableError() {
+        final StringBuilder output = new StringBuilder();
+
+        assertEquals(1, runCapturing("down", output));
+
+        assertTrue(output.toString().contains("Neither Podman nor Docker"));
+    }
+
+    @Test
+    void downSavesTheWorld() throws IOException {
+        appPaths();
+        Files.createDirectories(dataDirectory.resolve("servercraft"));
+        Files.writeString(dataDirectory.resolve("servercraft/compose.yaml"), "name: servercraft\n");
+        answersByCommand.put("podman --version", new CommandOutput(0, "podman version 6.2.1"));
+        answersByCommand.put(
+                "podman compose -f " + dataDirectory.resolve("servercraft/compose.yaml") + " stop",
+                new CommandOutput(0, "stopped"));
+        final StringBuilder output = new StringBuilder();
+
+        assertEquals(0, runCapturing("down", output));
+
+        assertTrue(output.toString().contains("stopped: the world was saved."));
+    }
+
+    @Test
+    void upWithoutSetupIsBlockedByPreflight() {
+        final StringBuilder output = new StringBuilder();
+
+        assertEquals(1, runCapturing("up", output));
+
+        assertTrue(output.toString().contains("blocked:"));
+        assertTrue(output.toString().contains("compose.yaml is missing"));
+    }
+
+    @Test
+    void logsWithoutARuntimeIsAReadableError() {
+        final StringBuilder output = new StringBuilder();
+
+        assertEquals(1, runCapturing("logs", output));
+
+        assertTrue(output.toString().contains("Neither Podman nor Docker"));
+    }
+
+    @Test
+    void backupStillWaitsForSix() {
+        final StringBuilder output = new StringBuilder();
+
+        assertEquals(0, runCapturing("backup", output));
+
+        assertTrue(output.toString().contains("arrives with #6"));
+    }
+
+    @Test
+    void badUsageReturnsExitCodeTwoAndPrintsTheUsage() {
+        final ByteArrayOutputStream outputBytes = new ByteArrayOutputStream();
+
         final int exitCode = HeadlessMain.run(
-                List.of("restart"),
-                appPathsWithConfigDirectory(configDirectory),
-                new PrintStream(capturedOutput, true, StandardCharsets.UTF_8));
+                List.of("restart"), appPaths(),
+                new PrintStream(outputBytes, true, StandardCharsets.UTF_8), runner());
 
         assertEquals(2, exitCode);
-        final String output = capturedOutput.toString(StandardCharsets.UTF_8);
-        assertTrue(output.contains("servercraft: "));
-        assertTrue(output.contains("usage: servercraft --headless"));
+        assertTrue(outputBytes.toString(StandardCharsets.UTF_8).contains("usage: servercraft --headless"));
     }
 }

@@ -1,0 +1,228 @@
+package io.github.lrobles917.servercraft.screens.setup;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import io.github.lrobles917.servercraft.core.OperationResult;
+import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.settings.ServerSettings;
+import io.github.lrobles917.servercraft.settings.WorldType;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * {@link SetupService}: saving writes server.json, .env once, and the generated
+ * compose.yaml; an unknown added mod blocks the save with the owner asked, not a
+ * guess.
+ */
+class SetupServiceTest {
+
+    private static AppPathsService appPathsAt(final Path homeDirectory, final Path configDirectory,
+            final Path dataDirectory, final Path cacheDirectory) {
+        return new AppPathsService(
+                Map.ofEntries(
+                        Map.entry("HOME", homeDirectory.toString()),
+                        Map.entry("XDG_CONFIG_HOME", configDirectory.toString()),
+                        Map.entry("XDG_DATA_HOME", dataDirectory.toString()),
+                        Map.entry("XDG_CACHE_HOME", cacheDirectory.toString()),
+                        Map.entry("XDG_STATE_HOME", homeDirectory.resolve("state").toString())),
+                "Linux", homeDirectory);
+    }
+
+    private static ServerSettings settingsWith(final Optional<Path> instanceDirectory) {
+        return new ServerSettings(
+                instanceDirectory, Optional.empty(), WorldType.SKY_VAULTS, 25565, 24454,
+                "Our vault server", List.of("SneakyHelix"), List.of("SneakyHelix"), "normal", 10);
+    }
+
+    @Test
+    void savingWritesTheSettingsTheEnvFileAndTheCompose(@TempDir final Path homeDirectory,
+            @TempDir final Path configDirectory, @TempDir final Path dataDirectory,
+            @TempDir final Path cacheDirectory) {
+        final AppPathsService appPaths =
+                appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
+
+        final OperationResult<String> saveResult =
+                new SetupService(appPaths, true).saveSetup(settingsWith(Optional.empty()), "test-key");
+
+        assertTrue(saveResult.isSuccess(), () -> saveResult.isFailure()
+                ? saveResult.getError().toString() : "unexpected failure");
+        assertTrue(saveResult.getValue().startsWith("Saved: Vault Hunters"));
+        assertTrue(Files.isRegularFile(configDirectory.resolve("servercraft/server.json")));
+        assertTrue(Files.isRegularFile(dataDirectory.resolve("servercraft/.env")));
+        assertTrue(Files.isRegularFile(dataDirectory.resolve("servercraft/compose.yaml")));
+        final String envContent = read(dataDirectory.resolve("servercraft/.env"));
+        assertTrue(envContent.contains("CF_API_KEY='test-key'"));
+        final String composeContent = read(dataDirectory.resolve("servercraft/compose.yaml"));
+        assertTrue(composeContent.contains("LEVEL_TYPE: the_vault:sky_vaults"));
+        assertTrue(composeContent.contains(":Z"));
+    }
+
+    @Test
+    void aSecondSaveKeepsTheStoredKey(@TempDir final Path homeDirectory,
+            @TempDir final Path configDirectory, @TempDir final Path dataDirectory,
+            @TempDir final Path cacheDirectory) throws IOException {
+        final AppPathsService appPaths =
+                appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
+        final SetupService setupService = new SetupService(appPaths, true);
+        assertTrue(setupService.saveSetup(settingsWith(Optional.empty()), "first-key").isSuccess());
+
+        final OperationResult<String> secondSave =
+                setupService.saveSetup(settingsWith(Optional.empty()), "");
+
+        assertTrue(secondSave.isSuccess(), () -> secondSave.isFailure()
+                ? secondSave.getError().toString() : "unexpected failure");
+        assertTrue(read(dataDirectory.resolve("servercraft/.env")).contains("CF_API_KEY='first-key'"));
+    }
+
+    @Test
+    void noKeyAnywhereIsAReadableError(@TempDir final Path homeDirectory,
+            @TempDir final Path configDirectory, @TempDir final Path dataDirectory,
+            @TempDir final Path cacheDirectory) {
+        final AppPathsService appPaths =
+                appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
+
+        final OperationResult<String> saveResult =
+                new SetupService(appPaths, true).saveSetup(settingsWith(Optional.empty()), "");
+
+        assertTrue(saveResult.isFailure());
+        assertEquals("No CurseForge API key", saveResult.getError().getErrorTitle());
+    }
+
+    @Test
+    void anUnknownAddedModBlocksTheSaveWithTheOwnerAsked(
+            @TempDir final Path homeDirectory, @TempDir final Path configDirectory,
+            @TempDir final Path dataDirectory, @TempDir final Path cacheDirectory,
+            @TempDir final Path instanceDirectory) throws IOException {
+        Files.writeString(instanceDirectory.resolve("minecraftinstance.json"), """
+                {
+                  "projectID": 1503412,
+                  "fileID": 10203019,
+                  "baseModLoader": { "forgeVersion": "40.3.11", "minecraftVersion": "1.18.2" },
+                  "installedModpack": {
+                    "installedFile": { "id": 10203019, "alternateFileId": 10203038 }
+                  },
+                  "installedAddons": [
+                    { "addonID": 274259, "name": "Carry On", "installedFile": { "id": 5141758 } },
+                    { "addonID": 999999, "name": "Mystery Mod", "installedFile": { "id": 111 } }
+                  ]
+                }
+                """);
+        Files.writeString(instanceDirectory.resolve("manifest.json"), """
+                { "name": "Vault Hunters Third Edition Remastered", "version": "4.0.3",
+                  "minecraft": { "version": "1.18.2", "modLoaders": [ { "id": "forge-40.3.11", "primary": true } ] },
+                  "files": [ ] }
+                """);
+        final AppPathsService appPaths =
+                appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
+
+        final OperationResult<String> saveResult = new SetupService(appPaths, true)
+                .saveSetup(settingsWith(Optional.of(instanceDirectory)), "test-key");
+
+        assertTrue(saveResult.isFailure());
+        assertEquals("Mods need classifying", saveResult.getError().getErrorTitle());
+        assertTrue(saveResult.getError().getErrorMessage().contains("Mystery Mod"));
+        assertTrue(saveResult.getError().getSuggestedAction().contains("mod-sides.json"));
+    }
+
+    @Test
+    void invalidSettingsAreRefused(@TempDir final Path homeDirectory,
+            @TempDir final Path configDirectory, @TempDir final Path dataDirectory,
+            @TempDir final Path cacheDirectory) {
+        final AppPathsService appPaths =
+                appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
+        final ServerSettings samePortTwice = new ServerSettings(
+                Optional.empty(), Optional.empty(), WorldType.SKY_VAULTS, 25565, 25565,
+                "broken", List.of(), List.of(), "normal", 10);
+
+        final OperationResult<String> saveResult =
+                new SetupService(appPaths, true).saveSetup(samePortTwice, "test-key");
+
+        assertTrue(saveResult.isFailure());
+        assertEquals("Settings are not valid", saveResult.getError().getErrorTitle());
+    }
+
+    @Test
+    void checkingAnInstanceNamesThePackAndTheModsTheServerGets(
+            @TempDir final Path homeDirectory, @TempDir final Path instanceDirectory) throws IOException {
+        writeInstance(instanceDirectory, """
+                { "addonID": 274259, "name": "Carry On", "installedFile": { "id": 5141758 } },
+                { "addonID": 361977, "name": "Automatic Tool Swap", "installedFile": { "id": 1 } },
+                { "addonID": 581495, "name": "JJElytraSwap", "installedFile": { "id": 2 } }
+                """);
+
+        final OperationResult<String> checkResult = new SetupService(
+                appPathsAt(homeDirectory, homeDirectory, homeDirectory, homeDirectory), true)
+                .checkInstanceFolder(instanceDirectory);
+
+        assertTrue(checkResult.isSuccess(), () -> checkResult.isFailure()
+                ? checkResult.getError().toString() : "unexpected failure");
+        assertEquals("Found Vault Hunters Third Edition Remastered 4.0.3"
+                + " \u00b7 the server also installs Carry On"
+                + " \u00b7 2 client-only mods left out", checkResult.getValue());
+    }
+
+    @Test
+    void checkingAFolderWithoutAnInstanceSaysSo(
+            @TempDir final Path homeDirectory, @TempDir final Path emptyDirectory) {
+        final OperationResult<String> checkResult = new SetupService(
+                appPathsAt(homeDirectory, homeDirectory, homeDirectory, homeDirectory), true)
+                .checkInstanceFolder(emptyDirectory);
+
+        assertTrue(checkResult.isFailure());
+        assertEquals("CurseForge instance not found", checkResult.getError().getErrorTitle());
+    }
+
+    @Test
+    void checkingAnInstanceWithAnUnknownModAsksTheOwner(
+            @TempDir final Path homeDirectory, @TempDir final Path instanceDirectory) throws IOException {
+        writeInstance(instanceDirectory, """
+                { "addonID": 999999, "name": "Mystery Mod", "installedFile": { "id": 111 } }
+                """);
+
+        final OperationResult<String> checkResult = new SetupService(
+                appPathsAt(homeDirectory, homeDirectory, homeDirectory, homeDirectory), true)
+                .checkInstanceFolder(instanceDirectory);
+
+        assertTrue(checkResult.isFailure());
+        assertEquals("Mods need classifying", checkResult.getError().getErrorTitle());
+        assertTrue(checkResult.getError().getErrorMessage().contains("Mystery Mod"));
+    }
+
+    private static void writeInstance(final Path instanceDirectory, final String addonsJson)
+            throws IOException {
+        Files.writeString(instanceDirectory.resolve("minecraftinstance.json"), """
+                {
+                  "projectID": 1503412,
+                  "fileID": 10203019,
+                  "baseModLoader": { "forgeVersion": "40.3.11", "minecraftVersion": "1.18.2" },
+                  "installedModpack": {
+                    "installedFile": { "id": 10203019, "alternateFileId": 10203038 }
+                  },
+                  "installedAddons": [
+                """ + addonsJson + """
+                  ]
+                }
+                """);
+        Files.writeString(instanceDirectory.resolve("manifest.json"), """
+                { "name": "Vault Hunters Third Edition Remastered", "version": "4.0.3",
+                  "minecraft": { "version": "1.18.2", "modLoaders": [ { "id": "forge-40.3.11", "primary": true } ] },
+                  "files": [ ] }
+                """);
+    }
+
+    private static String read(final Path file) {
+        try {
+            return Files.readString(file);
+        } catch (final IOException readException) {
+            throw new IllegalStateException("cannot read " + file, readException);
+        }
+    }
+}

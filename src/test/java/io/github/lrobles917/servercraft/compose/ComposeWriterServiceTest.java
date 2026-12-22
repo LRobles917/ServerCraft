@@ -38,7 +38,7 @@ class ComposeWriterServiceTest {
                 List.of(
                         new ModReference(274259, 5141758, "Carry On"),
                         new ModReference(1023364, 5766975, "Armor Auto Swap")));
-        return new ResolvedPack(profile, profile.bothSidesMods());
+        return new ResolvedPack(profile, profile.bothSidesMods(), List.of());
     }
 
     @Test

@@ -13,17 +13,22 @@ the server's lifecycle (init, up, down, status, logs, console, backup, restore, 
 It runs on Linux, Windows and macOS: a friend hosts the same pack just by running the
 app.
 
-**Status (2026-12-21): #1 (spike), #2 (launcher scaffold), #3 (pack profile +
-instance reading) and #4 (settings + Compose generation) done.** The work items are
+**Status (2026-12-22): #1 (spike), #2 (launcher scaffold), #3 (pack profile +
+instance reading), #4 (settings + Compose generation) and #5 (the window: setup and
+server screens) done.** The work items are
 GitHub issues #1–#11 in `LRobles917/ServerCraft` (private). The repo root is the Gradle
 project: `./servercraft.sh` opens the window, or runs `--headless
-<up|down|status|logs|backup>`; core types live in `io.github.lrobles917.servercraft.core`,
+<up|down|status|logs|backup>` (backup arrives with #6); core types live in
+`io.github.lrobles917.servercraft.core`,
 per-OS paths in `paths`, the headless entry point in `headless`, each screen in
-`screens/<name>` with its own `Service`, the built-in pack profile in `pack`, the
-CurseForge instance reader in `instance`, a minimal JSON parser in `json`, the settings
-model and the RAM rules in `settings`, the Compose/env writers in `compose`, and the
-server-files downloader in `download`. Next up: #5 (the window's screens), which turns
-these services into the setup and server screens.
+`screens/<name>` with its own `Service` (`setup`, `server`), the built-in pack profile in
+`pack`, the CurseForge instance reader in `instance`, a minimal JSON parser in `json`, the
+settings model and the RAM rules in `settings`, the Compose/env writers in `compose`, the
+server-files downloader in `download`, container-runtime detection in `runtime`, the
+container commands, preflight and whitelist sync in `server`, the theme preference in
+`theme`, and the window plumbing (screen navigator, theme switcher) in `ui`. Next up:
+#10 (the RAM control is already on the server screen; check it against the issue and
+close it), then #8 (friends over the internet).
 
 ## Decisions so far
 
@@ -38,6 +43,16 @@ these services into the setup and server screens.
   JavaFX 25 via `org.openjfx.javafxplugin`, JUnit 6 via the BOM, module and package
   `io.github.lrobles917.servercraft`, application name `servercraft`. Same setup as
   `~/Projects/gtaiv-happinessmp/app`.
+- **Window look (decided 2026-12-22):** light theme by default, with a moon/sun button
+  in each screen's header for dark mode, remembered in `launcher.json` in the config
+  folder. Every colour in `servercraft.css` is an `-sc-*` variable overridden under
+  `.root.dark`. The owner's screen is scaled ~1.25×, so screens must fit ~800 px tall,
+  with the main action (Save, Start) outside any scroll area.
+- **Whitelist and operators (decided 2026-12-22):** the launcher's lists are the source
+  of truth. When the server comes up, and again on returning from Settings while it
+  runs, `PlayerListSyncService` adds missing names and removes extra ones over the
+  console (names checked as 3–16 letters, digits or `_`). A name added only from the
+  console is removed at the next sync.
 - **Cross-platform hosting (decided 2026-12-21):** the friend who hosts is not on Linux.
   The app detects the container runtime per OS (Podman or Docker on Linux; Docker Desktop
   with WSL2 on Windows; Docker Desktop on macOS), uses per-OS data directories (#2),

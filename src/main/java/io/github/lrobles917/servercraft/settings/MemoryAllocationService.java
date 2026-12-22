@@ -126,6 +126,14 @@ public final class MemoryAllocationService implements Service {
     }
 
     /**
+     * @return the free memory this machine reports right now, in KiB, or empty when it
+     *         cannot be read (anything but Linux); preflight uses it to warn, not block
+     */
+    public OptionalLong getMemAvailableKiB() {
+        return parseMemAvailableKiB(meminfoTextSupplier.get());
+    }
+
+    /**
      * @param meminfoText the text of {@code /proc/meminfo}, or null when unreadable
      * @return the {@code MemAvailable} value in KiB, or empty when it is not there or
      *         not a number
