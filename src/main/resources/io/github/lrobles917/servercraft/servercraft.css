@@ -1,0 +1,32 @@
+/* ServerCraft: the launcher's window styles. */
+
+.home-screen {
+    -fx-padding: 24;
+    -fx-background-color: #1e222a;
+}
+
+.home-title {
+    -fx-font-size: 28;
+    -fx-text-fill: #f2f4f8;
+}
+
+.home-subtitle {
+    -fx-text-fill: #b8c0cc;
+}
+
+.home-paths {
+    -fx-hgap: 12;
+    -fx-vgap: 8;
+}
+
+.home-paths-label {
+    -fx-text-fill: #8b95a3;
+}
+
+.home-paths-value {
+    -fx-text-fill: #d6dce4;
+}
+
+.home-note {
+    -fx-text-fill: #8b95a3;
+}
