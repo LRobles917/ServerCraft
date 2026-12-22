@@ -1,0 +1,166 @@
+package io.github.lrobles917.servercraft.pack;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+import io.github.lrobles917.servercraft.core.OperationResult;
+import io.github.lrobles917.servercraft.core.Service;
+import io.github.lrobles917.servercraft.core.UserFacingError;
+import io.github.lrobles917.servercraft.json.JsonObject;
+import io.github.lrobles917.servercraft.json.JsonParser;
+import io.github.lrobles917.servercraft.json.JsonString;
+import io.github.lrobles917.servercraft.json.JsonSyntaxException;
+import io.github.lrobles917.servercraft.json.JsonValue;
+
+/**
+ * Sorts the mods added on top of the pack into server, client, both, or shaderpack,
+ * using the checked-in {@code mod-sides.json} keyed by numeric project ID — never
+ * slugs. The owner can override or extend the list with a {@code mod-sides.json} in
+ * ServerCraft's config folder; it wins over the built-in one, mod by mod.
+ *
+ * <p>A mod no list mentions is never guessed: it comes back in
+ * {@link ModClassification#unknownMods()} so the owner can be asked (#5's setup screen).
+ */
+public final class ModClassificationService implements Service {
+
+    /**
+     * The built-in side list, shipped with the app in this class's package.
+     */
+    static final String SIDES_RESOURCE_NAME = "mod-sides.json";
+
+    private final Optional<Path> ownerOverrideFile;
+
+    /**
+     * Uses only the built-in side list.
+     */
+    public ModClassificationService() {
+        this(Optional.empty());
+    }
+
+    /**
+     * @param ownerOverrideFile the owner's {@code mod-sides.json}, if one exists;
+     *                           it is merged over the built-in list
+     */
+    public ModClassificationService(final Optional<Path> ownerOverrideFile) {
+        this.ownerOverrideFile = Objects.requireNonNull(ownerOverrideFile, "ownerOverrideFile");
+    }
+
+    /**
+     * @param mods the mods added on top of the pack, as the instance reader found them
+     * @return each mod with its side, and the unclassified ones separately; never throws
+     */
+    public OperationResult<ModClassification> classifyAll(final List<ModReference> mods) {
+        Objects.requireNonNull(mods, "mods");
+        return loadSides().flatMap(sides -> classifyWithSides(sides, mods));
+    }
+
+    private OperationResult<ModClassification> classifyWithSides(
+            final Map<Integer, ModSide> sides, final List<ModReference> mods) {
+        final List<ClassifiedMod> knownMods = mods.stream()
+                .flatMap(mod -> Optional.ofNullable(sides.get(mod.projectId()))
+                        .map(side -> new ClassifiedMod(mod, side))
+                        .stream())
+                .toList();
+        final List<ModReference> unknownMods = mods.stream()
+                .filter(mod -> !sides.containsKey(mod.projectId()))
+                .toList();
+        return OperationResult.success(new ModClassification(knownMods, unknownMods));
+    }
+
+    private OperationResult<Map<Integer, ModSide>> loadSides() {
+        final Map<Integer, ModSide> sides = new LinkedHashMap<>();
+        try (InputStream resourceStream = getClass().getResourceAsStream(SIDES_RESOURCE_NAME)) {
+            if (resourceStream == null) {
+                return OperationResult.failure(new UserFacingError(
+                        "Mod side list missing",
+                        "The app's built-in mod-side list could not be found.",
+                        SIDES_RESOURCE_NAME,
+                        "Reinstall ServerCraft; mod-sides.json ships with it."));
+            }
+            final String builtInText = new String(resourceStream.readAllBytes(), StandardCharsets.UTF_8);
+            final OperationResult<Map<Integer, ModSide>> builtInSides =
+                    parseSides(builtInText, "the built-in mod-side list");
+            if (builtInSides.isFailure()) {
+                return builtInSides;
+            }
+            sides.putAll(builtInSides.getValue());
+        } catch (final IOException | SecurityException resourceException) {
+            return OperationResult.failure(UserFacingError.fromUnexpectedThrowable(resourceException));
+        }
+        if (ownerOverrideFile.isPresent()) {
+            final Path overridePath = ownerOverrideFile.get();
+            try {
+                if (Files.isRegularFile(overridePath)) {
+                    final OperationResult<Map<Integer, ModSide>> overrideSides =
+                            parseSides(Files.readString(overridePath), "the owner's mod-sides override");
+                    if (overrideSides.isFailure()) {
+                        return overrideSides;
+                    }
+                    sides.putAll(overrideSides.getValue());
+                }
+            } catch (final IOException | SecurityException overrideException) {
+                return OperationResult.failure(UserFacingError.fromUnexpectedThrowable(overrideException));
+            }
+        }
+        return OperationResult.success(sides);
+    }
+
+    private static OperationResult<Map<Integer, ModSide>> parseSides(
+            final String sidesText, final String sourceDescription) {
+        final JsonValue documentRoot;
+        try {
+            documentRoot = JsonParser.parse(sidesText);
+        } catch (final JsonSyntaxException syntaxException) {
+            return OperationResult.failure(new UserFacingError(
+                    "Mod side list is corrupt",
+                    sourceDescription + " is not valid JSON.",
+                    syntaxException.getMessage(),
+                    "Fix the file, or delete the override to fall back to the built-in list."));
+        }
+        if (!(documentRoot instanceof JsonObject rootObject)) {
+            return OperationResult.failure(new UserFacingError(
+                    "Mod side list is corrupt",
+                    sourceDescription + " is not a JSON object.",
+                    "",
+                    "Fix the file, or delete the override to fall back to the built-in list."));
+        }
+        final Map<Integer, ModSide> sides = new LinkedHashMap<>();
+        for (final String projectName : rootObject.getNames()) {
+            final JsonValue sideValue = rootObject.getValue(projectName).orElseThrow();
+            if (!(sideValue instanceof JsonString sideString)) {
+                return OperationResult.failure(new UserFacingError(
+                        "Mod side list is corrupt",
+                        sourceDescription + " gives project " + projectName + " a side that is not a word.",
+                        "",
+                        "Each side must be \"both\", \"client\", \"server\" or \"shaderpack\"."));
+            }
+            final Optional<ModSide> side = ModSide.parse(sideString.value());
+            if (side.isEmpty()) {
+                return OperationResult.failure(new UserFacingError(
+                        "Mod side list is corrupt",
+                        sourceDescription + " gives project " + projectName
+                                + " the unknown side \"" + sideString.value() + "\".",
+                        "",
+                        "Each side must be \"both\", \"client\", \"server\" or \"shaderpack\"."));
+            }
+            try {
+                sides.put(Integer.parseInt(projectName), side.get());
+            } catch (final NumberFormatException badProjectId) {
+                return OperationResult.failure(new UserFacingError(
+                        "Mod side list is corrupt",
+                        sourceDescription + " is keyed by \"" + projectName + "\", which is not a project ID.",
+                        "",
+                        "Key the file by numeric CurseForge project ID, never by name or slug."));
+            }
+        }
+        return OperationResult.success(sides);
+    }
+}

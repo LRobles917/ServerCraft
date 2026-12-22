@@ -13,13 +13,16 @@ the server's lifecycle (init, up, down, status, logs, console, backup, restore, 
 It runs on Linux, Windows and macOS: a friend hosts the same pack just by running the
 app.
 
-**Status (2026-12-21): #1 (spike) and #2 (launcher scaffold) done.** The work items are
-GitHub issues #1–#11 in `LRobles917/ServerCraft` (private). The repo root is the Gradle
+**Status (2026-12-21): #1 (spike), #2 (launcher scaffold) and #3 (pack profile +
+instance reading) done.** The work items are GitHub issues #1–#11 in
+`LRobles917/ServerCraft` (private). The repo root is the Gradle
 project: `./servercraft.sh` opens the window, or runs `--headless
 <up|down|status|logs|backup>`; core types live in `io.github.lrobles917.servercraft.core`,
-per-OS paths in `paths`, the headless entry point in `headless`, and each screen in
-`screens/<name>` with its own `Service`. Next up: #3 (pack profile and instance
-reading); #4 and #5 build on the scaffold.
+per-OS paths in `paths`, the headless entry point in `headless`, each screen in
+`screens/<name>` with its own `Service`, the built-in pack profile in `pack`, the
+CurseForge instance reader in `instance`, and a minimal JSON parser in `json`.
+Next up: #4 (settings and Compose generation) and #5 (the window's screens); both
+build on the pack profile and the scaffold.
 
 ## Decisions so far
 

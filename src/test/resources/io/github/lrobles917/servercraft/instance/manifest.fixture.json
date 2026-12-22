@@ -1,0 +1,14 @@
+{
+  "name": "Vault Hunters Third Edition Remastered",
+  "version": "4.0.3",
+  "minecraft": {
+    "version": "1.18.2",
+    "modLoaders": [
+      { "id": "forge-40.3.11", "primary": true }
+    ]
+  },
+  "manifestType": "minecraftModpack",
+  "files": [
+    { "projectID": 238222, "fileID": 5846864, "required": true }
+  ]
+}
