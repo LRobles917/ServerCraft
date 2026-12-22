@@ -348,3 +348,14 @@
     -fx-font-size: 12.5px;
     -fx-text-fill: -sc-text;
 }
+
+/* The address friends type (#8), and the tunnel's state as a small badge beside it. */
+.share-address {
+    -fx-text-fill: -sc-text;
+    -fx-font-weight: bold;
+}
+
+.server-row .check-found,
+.server-row .check-problem {
+    -fx-padding: 3 8 3 8;
+}

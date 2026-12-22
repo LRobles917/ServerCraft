@@ -14,6 +14,7 @@ import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.MemorySource;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.SettingsFileService;
+import io.github.lrobles917.servercraft.settings.TunnelAddresses;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -52,6 +53,25 @@ class ServerMemoryServiceTest {
         assertEquals(8, state.gigabytes());
         assertEquals("Couldn't read free memory, so the default of 8 GB is used", state.reasonText());
         assertEquals(MemorySource.FALLBACK, state.source());
+    }
+
+    @Test
+    void savingTheRamKeepsTheTunnelAddresses(@TempDir final Path configDirectory) {
+        final Path settingsFile = configDirectory.resolve("server.json");
+        final TunnelAddresses tunnelAddresses =
+                new TunnelAddresses(Optional.of("edu-cgi.tun.ply.gg"), Optional.of("edu-imported.tun.ply.gg:49253"));
+        final ServerMemoryService service = serviceAt(settingsFile, MEMINFO_11_GB_FREE, Map.of());
+        final ServerSettings defaults = ServerSettings.defaultSettings();
+        assertTrue(new SettingsFileService().writeSettings(settingsFile, new ServerSettings(
+                defaults.instanceDirectory(), defaults.memoryGigabytes(), defaults.worldType(), defaults.gamePort(),
+                defaults.voicePort(), defaults.motd(), defaults.whitelistedPlayers(), defaults.operators(),
+                defaults.difficulty(), defaults.viewDistance(), tunnelAddresses)).isSuccess());
+
+        assertTrue(service.saveMemoryChoice(Optional.of(8)).isSuccess());
+
+        final ServerSettings savedSettings = new SettingsFileService().readSettings(settingsFile).getValue();
+        assertEquals(Optional.of(8), savedSettings.memoryGigabytes());
+        assertEquals(tunnelAddresses, savedSettings.tunnelAddresses());
     }
 
     @Test

@@ -23,6 +23,8 @@ import java.util.Optional;
  * @param operators         player names with operator rights
  * @param difficulty        "peaceful", "easy", "normal" or "hard"
  * @param viewDistance      the server's view distance, in chunks
+ * @param tunnelAddresses   where friends outside the owner's network join (#8); none
+ *                          when only the owner's network can join
  */
 public record ServerSettings(
         Optional<Path> instanceDirectory,
@@ -34,7 +36,8 @@ public record ServerSettings(
         List<String> whitelistedPlayers,
         List<String> operators,
         String difficulty,
-        int viewDistance) {
+        int viewDistance,
+        TunnelAddresses tunnelAddresses) {
 
     /**
      * The MOTD a fresh server starts with.
@@ -49,6 +52,45 @@ public record ServerSettings(
         whitelistedPlayers = List.copyOf(whitelistedPlayers);
         operators = List.copyOf(operators);
         difficulty = Objects.requireNonNull(difficulty, "difficulty");
+        tunnelAddresses = Objects.requireNonNull(tunnelAddresses, "tunnelAddresses");
+    }
+
+    /**
+     * Settings without tunnel addresses: only the owner's network can join.
+     *
+     * @param instanceDirectory  the owner's CurseForge instance, or empty
+     * @param memoryGigabytes    the server heap, or empty for "auto"
+     * @param worldType          the world type
+     * @param gamePort           the host port for Minecraft, TCP
+     * @param voicePort          the host port for Simple Voice Chat, UDP
+     * @param motd               the message of the day
+     * @param whitelistedPlayers player names the server admits
+     * @param operators          player names with operator rights
+     * @param difficulty         "peaceful", "easy", "normal" or "hard"
+     * @param viewDistance       the server's view distance, in chunks
+     */
+    public ServerSettings(
+            final Optional<Path> instanceDirectory,
+            final Optional<Integer> memoryGigabytes,
+            final WorldType worldType,
+            final int gamePort,
+            final int voicePort,
+            final String motd,
+            final List<String> whitelistedPlayers,
+            final List<String> operators,
+            final String difficulty,
+            final int viewDistance) {
+        this(instanceDirectory, memoryGigabytes, worldType, gamePort, voicePort, motd,
+                whitelistedPlayers, operators, difficulty, viewDistance, TunnelAddresses.none());
+    }
+
+    /**
+     * @param chosenGigabytes the new heap, or empty for "auto"
+     * @return a copy of these settings with only the memory changed
+     */
+    public ServerSettings withMemoryGigabytes(final Optional<Integer> chosenGigabytes) {
+        return new ServerSettings(instanceDirectory, chosenGigabytes, worldType, gamePort, voicePort,
+                motd, whitelistedPlayers, operators, difficulty, viewDistance, tunnelAddresses);
     }
 
     /**

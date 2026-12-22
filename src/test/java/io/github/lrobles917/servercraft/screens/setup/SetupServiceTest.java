@@ -1,6 +1,7 @@
 package io.github.lrobles917.servercraft.screens.setup;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -13,6 +14,7 @@ import java.util.Optional;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
+import io.github.lrobles917.servercraft.settings.TunnelAddresses;
 import io.github.lrobles917.servercraft.settings.WorldType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -216,6 +218,56 @@ class SetupServiceTest {
                   "minecraft": { "version": "1.18.2", "modLoaders": [ { "id": "forge-40.3.11", "primary": true } ] },
                   "files": [ ] }
                 """);
+    }
+
+    @Test
+    void aPlayitKeyTurnsTheTunnelOnAndRemovingItTurnsItOff(@TempDir final Path homeDirectory,
+            @TempDir final Path configDirectory, @TempDir final Path dataDirectory,
+            @TempDir final Path cacheDirectory) {
+        final AppPathsService appPaths =
+                appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
+        final SetupService setupService = new SetupService(appPaths, true);
+        final ServerSettings settings = settingsWith(Optional.empty());
+        final ServerSettings tunnelSettings = new ServerSettings(
+                settings.instanceDirectory(), settings.memoryGigabytes(), settings.worldType(), settings.gamePort(),
+                settings.voicePort(), settings.motd(), settings.whitelistedPlayers(), settings.operators(),
+                settings.difficulty(), settings.viewDistance(),
+                new TunnelAddresses(Optional.of("edu-cgi.tun.ply.gg"), Optional.of("edu-imported.tun.ply.gg:49253")));
+        final Path keyFile = dataDirectory.resolve("servercraft/playit-secret-key");
+
+        final OperationResult<String> tunnelOnSave =
+                setupService.saveSetup(tunnelSettings, "test-key", "0123456789abcdef".repeat(4), false);
+
+        assertTrue(tunnelOnSave.isSuccess(), () -> tunnelOnSave.getError().toString());
+        assertTrue(tunnelOnSave.getValue().endsWith(" Friends join at edu-cgi.tun.ply.gg once the server runs."));
+        assertTrue(setupService.isPlayitKeyStored());
+        assertTrue(read(dataDirectory.resolve("servercraft/compose.yaml")).contains("  playit:\n"));
+        assertFalse(read(dataDirectory.resolve("servercraft/.env")).contains("0123456789abcdef"),
+                "the playit key never goes into .env");
+
+        final OperationResult<String> keepSave = setupService.saveSetup(tunnelSettings, "", "", false);
+        assertTrue(keepSave.isSuccess());
+        assertTrue(Files.isRegularFile(keyFile), "a blank key field keeps the stored key");
+
+        final OperationResult<String> tunnelOffSave = setupService.saveSetup(tunnelSettings, "", "", true);
+        assertTrue(tunnelOffSave.isSuccess());
+        assertFalse(Files.exists(keyFile));
+        assertFalse(read(dataDirectory.resolve("servercraft/compose.yaml")).contains("playit"));
+    }
+
+    @Test
+    void aWrongPlayitKeyBlocksTheSave(@TempDir final Path homeDirectory,
+            @TempDir final Path configDirectory, @TempDir final Path dataDirectory,
+            @TempDir final Path cacheDirectory) {
+        final AppPathsService appPaths =
+                appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
+
+        final OperationResult<String> saveResult = new SetupService(appPaths, true)
+                .saveSetup(settingsWith(Optional.empty()), "test-key", "SECRET_KEY=abc", false);
+
+        assertTrue(saveResult.isFailure());
+        assertEquals("That is not a playit.gg secret key", saveResult.getError().getErrorTitle());
+        assertFalse(Files.exists(dataDirectory.resolve("servercraft/playit-secret-key")));
     }
 
     private static String read(final Path file) {

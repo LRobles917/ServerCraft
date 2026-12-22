@@ -11,6 +11,7 @@ import java.util.stream.Collectors;
 import io.github.lrobles917.servercraft.compose.ComposeWriterService;
 import io.github.lrobles917.servercraft.compose.EnvFileService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
+import io.github.lrobles917.servercraft.compose.PlayitKeyFileService;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.core.UserFacingError;
@@ -28,8 +29,9 @@ import io.github.lrobles917.servercraft.settings.SettingsFileService;
 /**
  * Saves the setup screen's choices: the settings file first, then the pack as this
  * machine resolves it (unknown added mods block the save — the owner classifies them,
- * never a guess), then the {@code .env} once, then the generated compose.yaml with the
- * RAM rules applied. On success the server screen can Start.
+ * never a guess), then the {@code .env} once, then the playit.gg key (#8), then the
+ * generated compose.yaml with the RAM rules applied. On success the server screen can
+ * Start.
  */
 public final class SetupService implements Service {
 
@@ -38,12 +40,18 @@ public final class SetupService implements Service {
      */
     public static final String CURSEFORGE_API_KEYS_URL = "https://console.curseforge.com/#/api-keys";
 
+    /**
+     * The playit.gg page where the owner adds an agent and copies its secret key.
+     */
+    public static final String PLAYIT_AGENTS_URL = "https://playit.gg/account/agents";
+
     private final AppPathsService appPaths;
     private final SettingsFileService settingsFileService;
     private final EnvFileService envFileService;
     private final ComposeWriterService composeWriterService;
     private final PackResolutionService packResolutionService;
     private final MemoryAllocationService memoryService;
+    private final PlayitKeyFileService playitKeyFileService;
 
     /**
      * @param appPaths              the per-OS paths the files are written into
@@ -56,16 +64,43 @@ public final class SetupService implements Service {
         this.composeWriterService = new ComposeWriterService(addSelinuxMountLabel);
         this.packResolutionService = new PackResolutionService();
         this.memoryService = new MemoryAllocationService();
+        this.playitKeyFileService = new PlayitKeyFileService();
     }
 
     /**
+     * Saves without touching the playit.gg key.
+     *
      * @param settings         the setup screen's choices, validated on save
      * @param curseForgeApiKey the user's own key; blank means "the stored one stays"
      * @return a one-line confirmation for the window, or a readable error; never throws
      */
     public OperationResult<String> saveSetup(final ServerSettings settings, final String curseForgeApiKey) {
+        return saveSetup(settings, curseForgeApiKey, "", false);
+    }
+
+    /**
+     * @return true when a playit.gg key is stored, so the tunnel runs with the server;
+     *         the key itself is never read back
+     */
+    public boolean isPlayitKeyStored() {
+        return playitKeyFileService.isKeyStored(getHostPaths().getPlayitSecretKeyFile());
+    }
+
+    /**
+     * @param settings         the setup screen's choices, validated on save
+     * @param curseForgeApiKey the user's own key; blank means "the stored one stays"
+     * @param playitSecretKey  a new playit.gg agent key; blank means "the stored one stays"
+     * @param removePlayitKey  true to forget the stored playit.gg key, turning the tunnel off
+     * @return a one-line confirmation for the window, or a readable error; never throws
+     */
+    public OperationResult<String> saveSetup(
+            final ServerSettings settings,
+            final String curseForgeApiKey,
+            final String playitSecretKey,
+            final boolean removePlayitKey) {
         Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(curseForgeApiKey, "curseForgeApiKey");
+        Objects.requireNonNull(playitSecretKey, "playitSecretKey");
         final OperationResult<Void> settingsWriteResult =
                 settingsFileService.writeSettings(appPaths.getConfigDirectory().resolve("server.json"), settings);
         if (settingsWriteResult.isFailure()) {
@@ -88,16 +123,24 @@ public final class SetupService implements Service {
         if (envWriteResult.isFailure()) {
             return OperationResult.failure(envWriteResult.getError());
         }
+        final HostPaths hostPaths = getHostPaths();
+        final OperationResult<Void> playitKeyResult = removePlayitKey
+                ? playitKeyFileService.deleteKey(hostPaths.getPlayitSecretKeyFile())
+                : playitSecretKey.isBlank()
+                        ? OperationResult.success(null)
+                        : playitKeyFileService.writeKey(hostPaths.getPlayitSecretKeyFile(), playitSecretKey);
+        if (playitKeyResult.isFailure()) {
+            return OperationResult.failure(playitKeyResult.getError());
+        }
+        final boolean isTunnelOn = isPlayitKeyStored();
         final OperationResult<MemoryAllocation> memoryResult = memoryService.resolveMemoryAllocation(
                 settings.memoryGigabytes(), System.getenv(), OptionalInt.empty());
         if (memoryResult.isFailure()) {
             return OperationResult.failure(memoryResult.getError());
         }
-        final HostPaths hostPaths = new HostPaths(
-                appPaths.getDataDirectory(), appPaths.getCacheDirectory());
         final OperationResult<Void> composeWriteResult = composeWriterService.writeComposeFile(
                 appPaths.getDataDirectory().resolve("compose.yaml"),
-                settings, pack, memoryResult.getValue(), hostPaths);
+                settings, pack, memoryResult.getValue(), hostPaths, isTunnelOn);
         if (composeWriteResult.isFailure()) {
             return OperationResult.failure(composeWriteResult.getError());
         }
@@ -108,7 +151,22 @@ public final class SetupService implements Service {
                 "Saved: " + pack.profile().packName() + " " + pack.profile().packVersion()
                         + (serverModNames.isEmpty() ? "" : " with " + String.join(", ", serverModNames))
                         + ", " + memoryResult.getValue().gigabytes() + " GB of RAM ("
-                        + memoryResult.getValue().reason() + ").");
+                        + memoryResult.getValue().reason() + ")."
+                        + describeInternetAccess(settings, isTunnelOn));
+    }
+
+    private static String describeInternetAccess(final ServerSettings settings, final boolean isTunnelOn) {
+        if (!isTunnelOn) {
+            return "";
+        }
+        return settings.tunnelAddresses().gameAddress()
+                .map(gameAddress -> " Friends join at " + gameAddress + " once the server runs.")
+                .orElse(" The playit.gg tunnel starts with the server; add the address friends type"
+                        + " to show it on the server screen.");
+    }
+
+    private HostPaths getHostPaths() {
+        return new HostPaths(appPaths.getDataDirectory(), appPaths.getCacheDirectory());
     }
 
     /**

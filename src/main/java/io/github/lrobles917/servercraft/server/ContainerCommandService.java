@@ -32,6 +32,11 @@ public final class ContainerCommandService implements Service {
     static final String CONTAINER_NAME = "servercraft";
 
     /**
+     * The playit.gg tunnel agent's container, present when a key is stored (#8).
+     */
+    static final String TUNNEL_AGENT_CONTAINER_NAME = "servercraft-playit";
+
+    /**
      * Compose start/stop can legitimately take minutes (world save, image pull).
      */
     private static final Duration COMMAND_TIMEOUT = Duration.ofMinutes(10);
@@ -56,10 +61,13 @@ public final class ContainerCommandService implements Service {
     }
 
     /**
+     * Starts every service in compose.yaml. {@code --remove-orphans} removes a tunnel
+     * agent left over from before its key was removed.
+     *
      * @return success when the server is starting; the world saves on the next stop
      */
     public OperationResult<Void> startServer() {
-        return runCompose(List.of("up", "-d"), "The server did not start");
+        return runCompose(List.of("up", "-d", "--remove-orphans"), "The server did not start");
     }
 
     /**
@@ -78,15 +86,33 @@ public final class ContainerCommandService implements Service {
     }
 
     /**
+     * @return the runtime this service drives, "podman" or "docker"; "" when none was found
+     */
+    public String getRuntimeBinary() {
+        return composeCommand.isEmpty() ? "" : composeCommand.getFirst();
+    }
+
+    /**
      * @return whether the container exists and runs; a missing container is "no", not
      *         an error
      */
     public OperationResult<Boolean> isContainerRunning() {
+        return isNamedContainerRunning(CONTAINER_NAME);
+    }
+
+    /**
+     * @return whether the playit.gg tunnel agent runs; no agent container is "no"
+     */
+    public OperationResult<Boolean> isTunnelAgentRunning() {
+        return isNamedContainerRunning(TUNNEL_AGENT_CONTAINER_NAME);
+    }
+
+    private OperationResult<Boolean> isNamedContainerRunning(final String containerName) {
         if (composeCommand.isEmpty()) {
             return OperationResult.failure(noRuntimeError());
         }
         final List<String> command = new ArrayList<>(List.of(
-                "inspect", "--format", "{{.State.Running}}", CONTAINER_NAME));
+                "inspect", "--format", "{{.State.Running}}", containerName));
         command.add(0, composeCommand.getFirst());
         final OperationResult<CommandOutput> commandResult =
                 commandRunner.run(COMMAND_TIMEOUT, command);

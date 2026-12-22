@@ -27,8 +27,28 @@ import io.github.lrobles917.servercraft.settings.ServerSettings;
  * {@code docker compose} on Windows and macOS: only the mount options differ, and this
  * service is constructed with the answer — {@code :Z} on Linux (SELinux is enforcing
  * there), no label elsewhere.
+ *
+ * <p>Networking (#8): a tiny {@code network} container owns the network namespace and
+ * publishes the ports; the server joins it, and so does the playit.gg tunnel agent when
+ * a key is stored. The agent then reaches the server at {@code 127.0.0.1}, playit's
+ * default local address, on every OS without host networking. And because neither
+ * owns the namespace, a server that restarts after a crash, or an agent that
+ * crash-loops on a bad key, cannot cut the other off. All three cases were tested live
+ * under podman-compose 1.6.0; the same layout is the common Docker pattern for VPN
+ * sidecars.
  */
 public final class ComposeWriterService implements Service {
+
+    /**
+     * The tunnel agent image. Left on {@code latest} on purpose: playit.gg's servers move
+     * on, and an agent pinned months back could stop connecting on a friend's machine.
+     */
+    static final String PLAYIT_AGENT_IMAGE = "ghcr.io/playit-cloud/playit-agent:latest";
+
+    /**
+     * Where the key file appears inside the agent's container.
+     */
+    static final String PLAYIT_SECRET_KEY_CONTAINER_PATH = "/run/secrets/playit-secret-key";
 
     /**
      * The container's heap is this much smaller than its memory cap, leaving room for
@@ -53,17 +73,19 @@ public final class ComposeWriterService implements Service {
     }
 
     /**
-     * @param settings the owner's settings
-     * @param pack     the resolved pack for this machine
-     * @param memory   the memory the server will run with, and why
-     * @param paths    where the generated server's files live
+     * @param settings           the owner's settings
+     * @param pack               the resolved pack for this machine
+     * @param memory             the memory the server will run with, and why
+     * @param paths              where the generated server's files live
+     * @param includeTunnelAgent true when a playit.gg key is stored: adds the agent
      * @return the complete {@code compose.yaml} text
      */
     public OperationResult<String> generateComposeYaml(
             final ServerSettings settings,
             final ResolvedPack pack,
             final MemoryAllocation memory,
-            final HostPaths paths) {
+            final HostPaths paths,
+            final boolean includeTunnelAgent) {
         Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(pack, "pack");
         Objects.requireNonNull(memory, "memory");
@@ -78,9 +100,23 @@ public final class ComposeWriterService implements Service {
         yaml.append("name: servercraft\n");
         yaml.append("\n");
         yaml.append("services:\n");
+        yaml.append("  # Owns the network and the published ports. The server and the tunnel agent\n");
+        yaml.append("  # join it, so either can restart without cutting the other off.\n");
+        yaml.append("  network:\n");
+        yaml.append("    image: docker.io/library/alpine:3\n");
+        yaml.append("    container_name: servercraft-network\n");
+        yaml.append("    command: [\"sh\", \"-c\", \"trap 'exit 0' TERM; while true; do sleep 3600 & wait $$!; done\"]\n");
+        yaml.append("    restart: unless-stopped\n");
+        yaml.append("    ports:\n");
+        yaml.append("      - \"").append(settings.gamePort()).append(":25565/tcp\"\n");
+        yaml.append("      - \"").append(settings.voicePort()).append(":24454/udp\"\n");
+        yaml.append("\n");
         yaml.append("  minecraft:\n");
         yaml.append("    image: docker.io/itzg/minecraft-server:java17\n");
         yaml.append("    container_name: servercraft\n");
+        yaml.append("    network_mode: \"service:network\"\n");
+        yaml.append("    depends_on:\n");
+        yaml.append("      - network\n");
         yaml.append("    environment:\n");
         yaml.append("      EULA: \"TRUE\"\n");
         yaml.append("      TYPE: FORGE\n");
@@ -112,9 +148,6 @@ public final class ComposeWriterService implements Service {
                 .append(memory.gigabytes() + MEMORY_CAP_HEADROOM_GIGABYTES).append("g\n");
         yaml.append("    stop_grace_period: ").append(STOP_GRACE_PERIOD).append("\n");
         yaml.append("    restart: unless-stopped\n");
-        yaml.append("    ports:\n");
-        yaml.append("      - \"").append(settings.gamePort()).append(":25565/tcp\"\n");
-        yaml.append("      - \"").append(settings.voicePort()).append(":24454/udp\"\n");
         yaml.append("    volumes:\n");
         yaml.append("      - ").append(paths.getServerWorldDirectory())
                 .append(":/data").append(mountLabel).append("\n");
@@ -124,7 +157,30 @@ public final class ComposeWriterService implements Service {
                 .append("/downloads/").append(profile.serverFilesFileId())
                 .append("/server-files.zip:/packs/server-files.zip:ro")
                 .append(addSelinuxMountLabel ? ",Z" : "").append("\n");
+        if (includeTunnelAgent) {
+            appendTunnelAgent(yaml, paths);
+        }
         return OperationResult.success(yaml.toString());
+    }
+
+    private void appendTunnelAgent(final StringBuilder yaml, final HostPaths paths) {
+        yaml.append("\n");
+        yaml.append("  # The playit.gg tunnel agent: friends outside this network join through it.\n");
+        yaml.append("  # It reaches the server at 127.0.0.1, the tunnels' default local address.\n");
+        yaml.append("  playit:\n");
+        yaml.append("    image: ").append(PLAYIT_AGENT_IMAGE).append("\n");
+        yaml.append("    container_name: servercraft-playit\n");
+        yaml.append("    network_mode: \"service:network\"\n");
+        yaml.append("    depends_on:\n");
+        yaml.append("      - network\n");
+        yaml.append("    environment:\n");
+        yaml.append("      # The key stays in its own owner-only file, never in the environment.\n");
+        yaml.append("      SECRET_KEY_FILE: ").append(PLAYIT_SECRET_KEY_CONTAINER_PATH).append("\n");
+        yaml.append("    restart: unless-stopped\n");
+        yaml.append("    volumes:\n");
+        yaml.append("      - ").append(paths.getPlayitSecretKeyFile())
+                .append(":").append(PLAYIT_SECRET_KEY_CONTAINER_PATH).append(":ro")
+                .append(addSelinuxMountLabel ? ",Z" : "").append("\n");
     }
 
     /**
@@ -136,6 +192,7 @@ public final class ComposeWriterService implements Service {
      * @param pack        the resolved pack for this machine
      * @param memory      the memory the server will run with
      * @param paths       where the generated server's files live
+     * @param includeTunnelAgent true when a playit.gg key is stored: adds the agent
      * @return success, or a readable error; never throws
      */
     public OperationResult<Void> writeComposeFile(
@@ -143,10 +200,11 @@ public final class ComposeWriterService implements Service {
             final ServerSettings settings,
             final ResolvedPack pack,
             final MemoryAllocation memory,
-            final HostPaths paths) {
+            final HostPaths paths,
+            final boolean includeTunnelAgent) {
         Objects.requireNonNull(composeFile, "composeFile");
         final OperationResult<String> yamlResult =
-                generateComposeYaml(settings, pack, memory, paths);
+                generateComposeYaml(settings, pack, memory, paths, includeTunnelAgent);
         if (yamlResult.isFailure()) {
             return OperationResult.failure(yamlResult.getError());
         }

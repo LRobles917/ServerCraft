@@ -10,6 +10,7 @@ import java.util.function.Supplier;
 import io.github.lrobles917.servercraft.compose.ComposeWriterService;
 import io.github.lrobles917.servercraft.compose.EnvFileService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
+import io.github.lrobles917.servercraft.compose.PlayitKeyFileService;
 import io.github.lrobles917.servercraft.core.BackgroundTaskRunner;
 import io.github.lrobles917.servercraft.core.ErrorReporter;
 import io.github.lrobles917.servercraft.core.OperationResult;
@@ -24,6 +25,7 @@ import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
 import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
 import io.github.lrobles917.servercraft.runtime.RuntimeDetection;
 import io.github.lrobles917.servercraft.server.ContainerCommandService;
+import io.github.lrobles917.servercraft.server.HostNameResolver;
 import io.github.lrobles917.servercraft.server.PlayerListSyncService;
 import io.github.lrobles917.servercraft.server.PreflightIssue;
 import io.github.lrobles917.servercraft.server.PreflightReport;
@@ -33,12 +35,14 @@ import io.github.lrobles917.servercraft.server.ServerRuntimeState;
 import io.github.lrobles917.servercraft.server.ServerStatusDetail;
 import io.github.lrobles917.servercraft.server.ServerStatusService;
 import io.github.lrobles917.servercraft.server.StartPreparationService;
+import io.github.lrobles917.servercraft.server.VoiceChatAddressService;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.SettingsFileService;
 import io.github.lrobles917.servercraft.ui.ThemeSwitcher;
 import javafx.animation.KeyFrame;
+import javafx.animation.PauseTransition;
 import javafx.animation.Timeline;
 import javafx.event.ActionEvent;
 import javafx.scene.Node;
@@ -49,6 +53,8 @@ import javafx.scene.control.ButtonType;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -56,11 +62,12 @@ import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 
 /**
- * The server screen: status, players and memory, the RAM control (#10, see
- * {@link MemoryControl}), Start, Stop and Restart, a live log pane that follows the container log, and a console line that
- * talks over RCON. Every container call runs off the UI thread; a failure becomes a
- * dialog plus a log entry, and a preflight warning asks for a confirmation instead of
- * stopping Start (#10).
+ * The server screen: status, players and memory, the address friends join at with a
+ * Copy button and the playit.gg tunnel's state (#8), the RAM control (#10, see
+ * {@link MemoryControl}), Start, Stop and Restart, a live log pane that follows the
+ * container log, and a console line that talks over RCON. Every container call runs off
+ * the UI thread; a failure becomes a dialog plus a log entry, and a preflight warning
+ * asks for a confirmation instead of stopping Start (#10).
  */
 public final class ServerScreen extends Screen {
 
@@ -70,6 +77,9 @@ public final class ServerScreen extends Screen {
     private static final String STATUS_STARTING_STYLE = "status-starting";
     private static final String STATUS_STOPPED_STYLE = "status-stopped";
     private static final String STATUS_PROBLEM_STYLE = "status-problem";
+    private static final String CHECK_FOUND_STYLE = "check-found";
+    private static final String CHECK_PROBLEM_STYLE = "check-problem";
+    private static final String FIELD_NOTE_STYLE = "field-note";
 
     private final AppPathsService appPaths;
     private final BackgroundTaskRunner backgroundTaskRunner;
@@ -83,6 +93,7 @@ public final class ServerScreen extends Screen {
     private final SettingsFileService settingsFileService = new SettingsFileService();
     private final MemoryAllocationService memoryService = new MemoryAllocationService();
     private final EnvFileService envFileService = new EnvFileService();
+    private final PlayitKeyFileService playitKeyFileService = new PlayitKeyFileService();
     private final HostPaths hostPaths;
     private final MemoryControl memoryControl;
 
@@ -96,6 +107,9 @@ public final class ServerScreen extends Screen {
     private final TextField consoleField = new TextField();
     private final Button sendConsoleButton = new Button("Send");
     private final Button settingsButton = new Button("Settings\u2026");
+    private final Label shareAddressLabel = new Label("-");
+    private final Button copyAddressButton = new Button("Copy");
+    private final Label tunnelStateLabel = new Label();
 
     private Timeline statusRefreshTimeline;
     private ServerLogTailer logTailer;
@@ -103,6 +117,7 @@ public final class ServerScreen extends Screen {
     private List<String> composeCommand = List.of();
     private ServerRuntimeState lastSeenState = ServerRuntimeState.STOPPED;
     private boolean whitelistAppliedForThisRun;
+    private boolean isTunnelConfigured;
 
     /**
      * @param appPaths            the per-OS paths the generated server lives in
@@ -166,7 +181,17 @@ public final class ServerScreen extends Screen {
         statusRow.getStyleClass().add("server-row");
         final HBox controlRow = new HBox(10, startButton, stopButton, restartButton);
         controlRow.getStyleClass().add("server-row");
-        final VBox serverCard = createCard("SERVER", controlRow, statusRow);
+        final Label shareHeading = new Label("Friends join at:");
+        shareHeading.getStyleClass().add("server-label");
+        shareAddressLabel.getStyleClass().add("share-address");
+        copyAddressButton.setOnAction(ignoredEvent -> copyShareAddress());
+        copyAddressButton.managedProperty().bind(copyAddressButton.visibleProperty());
+        copyAddressButton.setVisible(false);
+        tunnelStateLabel.managedProperty().bind(tunnelStateLabel.visibleProperty());
+        tunnelStateLabel.setVisible(false);
+        final HBox shareRow = new HBox(8, shareHeading, shareAddressLabel, copyAddressButton, tunnelStateLabel);
+        shareRow.getStyleClass().add("server-row");
+        final VBox serverCard = createCard("SERVER", controlRow, statusRow, shareRow);
 
         final VBox memoryCard = createCard("SERVER RAM", memoryControl.getRootNode());
 
@@ -208,7 +233,76 @@ public final class ServerScreen extends Screen {
         // Coming back (e.g. from Settings) re-syncs the whitelist if the server is running.
         whitelistAppliedForThisRun = false;
         lastSeenState = ServerRuntimeState.STOPPED;
+        refreshShareAddress();
         refreshRuntime();
+    }
+
+    /**
+     * Shows what friends type, from the settings; without one, says how to get one.
+     */
+    private void refreshShareAddress() {
+        backgroundTaskRunner.runInBackground(() -> readSettings().map(settings -> new ShareInfo(
+                settings.tunnelAddresses().gameAddress(),
+                playitKeyFileService.isKeyStored(hostPaths.getPlayitSecretKeyFile()))), shareResult -> {
+            if (shareResult.isFailure()) {
+                return;
+            }
+            final ShareInfo shareInfo = shareResult.getValue();
+            isTunnelConfigured = shareInfo.isTunnelKeyStored();
+            shareAddressLabel.getStyleClass().removeAll(FIELD_NOTE_STYLE);
+            if (shareInfo.gameAddress().isPresent()) {
+                shareAddressLabel.setText(shareInfo.gameAddress().get());
+                copyAddressButton.setVisible(true);
+            } else {
+                shareAddressLabel.setText(isTunnelConfigured
+                        ? "add the address friends type in Settings"
+                        : "not set up. Only players on your network can join; see Settings.");
+                shareAddressLabel.getStyleClass().add(FIELD_NOTE_STYLE);
+                copyAddressButton.setVisible(false);
+            }
+            if (!isTunnelConfigured) {
+                tunnelStateLabel.setVisible(false);
+            }
+        });
+    }
+
+    /**
+     * What the share row shows, read off the UI thread.
+     */
+    private record ShareInfo(Optional<String> gameAddress, boolean isTunnelKeyStored) {
+    }
+
+    private void copyShareAddress() {
+        final ClipboardContent clipboardContent = new ClipboardContent();
+        clipboardContent.putString(shareAddressLabel.getText());
+        Clipboard.getSystemClipboard().setContent(clipboardContent);
+        copyAddressButton.setText("Copied \u2713");
+        final PauseTransition resetDelay = new PauseTransition(Duration.seconds(2));
+        resetDelay.setOnFinished(ignoredEvent -> copyAddressButton.setText("Copy"));
+        resetDelay.play();
+    }
+
+    /**
+     * While the server runs with a tunnel configured, says whether the agent is up: a
+     * stopped agent is exactly why friends would time out.
+     */
+    private void refreshTunnelState(final ServerRuntimeState serverState) {
+        if (!isTunnelConfigured || serverState == ServerRuntimeState.STOPPED
+                || serverState == ServerRuntimeState.UNAVAILABLE) {
+            tunnelStateLabel.setVisible(false);
+            return;
+        }
+        backgroundTaskRunner.runInBackground(
+                () -> runSafely(() -> containerCommands().isTunnelAgentRunning()),
+                agentResult -> {
+                    final boolean isAgentRunning = agentResult.isSuccess() && agentResult.getValue();
+                    tunnelStateLabel.getStyleClass().removeAll(CHECK_FOUND_STYLE, CHECK_PROBLEM_STYLE);
+                    tunnelStateLabel.getStyleClass().add(isAgentRunning ? CHECK_FOUND_STYLE : CHECK_PROBLEM_STYLE);
+                    tunnelStateLabel.setText(isAgentRunning
+                            ? "\u2713 playit.gg tunnel running"
+                            : "\u26a0 playit.gg tunnel not running: Stop, then Start");
+                    tunnelStateLabel.setVisible(true);
+                });
     }
 
     @Override
@@ -289,6 +383,7 @@ public final class ServerScreen extends Screen {
             whitelistAppliedForThisRun = false;
         }
         lastSeenState = status.state();
+        refreshTunnelState(status.state());
         final boolean serverIsActive = status.state() == ServerRuntimeState.RUNNING
                 || status.state() == ServerRuntimeState.STARTING;
         memoryControl.setServerActive(serverIsActive);
@@ -340,6 +435,12 @@ public final class ServerScreen extends Screen {
     }
 
     /**
+     * What Start did in the background, for the log: the heap and the voice chat note.
+     */
+    private record StartOutcome(MemoryAllocation memory, String voiceNote) {
+    }
+
+    /**
      * The settings Start read and what preflight found, carried from the background
      * check to the confirmation on the UI thread.
      */
@@ -362,6 +463,7 @@ public final class ServerScreen extends Screen {
     }
 
     private void proceedToStart(final ServerSettings settings) {
+        final String runtimeBinary = composeCommand.isEmpty() ? "" : composeCommand.getFirst();
         backgroundTaskRunner.runInBackground(() -> {
             final OperationResult<String> keyResult =
                     envFileService.readCurseForgeApiKey(hostPaths.serverDataDirectory().resolve(".env"));
@@ -384,15 +486,31 @@ public final class ServerScreen extends Screen {
                     new PackResolutionService(), System.getenv())
                     .prepareComposeFile(settings, OptionalInt.empty());
             if (memoryResult.isFailure()) {
-                return memoryResult;
+                return OperationResult.failure(memoryResult.getError());
             }
-            return containerCommands().startServer().map(ignoredStart -> memoryResult.getValue());
+            // A voice address that can't be set is a warning, never a reason not to start.
+            final OperationResult<String> voiceResult = new VoiceChatAddressService(
+                    hostPaths, HostNameResolver.createSystemResolver(), commandRunner, runtimeBinary)
+                    .applyVoiceTunnelAddress(settings.tunnelAddresses().voiceAddress());
+            final String voiceNote = voiceResult.isSuccess()
+                    ? voiceResult.getValue()
+                    : "\u26a0 " + voiceResult.getError().getErrorTitle() + ": "
+                            + voiceResult.getError().getErrorMessage() + " "
+                            + voiceResult.getError().getSuggestedAction();
+            return containerCommands().startServer()
+                    .map(ignoredStart -> new StartOutcome(memoryResult.getValue(), voiceNote));
         }, startResult -> {
             if (startResult.isFailure()) {
                 errorReporter.reportError(startResult.getError());
             } else {
-                appendToLog("[ServerCraft] Starting with " + startResult.getValue().gigabytes()
-                        + " GB of RAM (" + startResult.getValue().reason() + ").");
+                final MemoryAllocation memory = startResult.getValue().memory();
+                appendToLog("[ServerCraft] Starting with " + memory.gigabytes()
+                        + " GB of RAM (" + memory.reason() + ").");
+                if (!startResult.getValue().voiceNote().isBlank()) {
+                    appendToLog("[ServerCraft] " + startResult.getValue().voiceNote());
+                }
+                settings.tunnelAddresses().gameAddress().ifPresent(gameAddress -> appendToLog(
+                        "[ServerCraft] Friends join at " + gameAddress + "."));
             }
             refreshStatus();
             startLogTailer();

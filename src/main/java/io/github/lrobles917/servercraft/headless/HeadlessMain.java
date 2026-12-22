@@ -19,6 +19,7 @@ import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
 import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
 import io.github.lrobles917.servercraft.runtime.RuntimeDetection;
 import io.github.lrobles917.servercraft.server.ContainerCommandService;
+import io.github.lrobles917.servercraft.server.HostNameResolver;
 import io.github.lrobles917.servercraft.server.PreflightIssue;
 import io.github.lrobles917.servercraft.server.PreflightReport;
 import io.github.lrobles917.servercraft.server.PreflightService;
@@ -26,6 +27,7 @@ import io.github.lrobles917.servercraft.server.ServerLogTailer;
 import io.github.lrobles917.servercraft.server.ServerStatusDetail;
 import io.github.lrobles917.servercraft.server.ServerStatusService;
 import io.github.lrobles917.servercraft.server.StartPreparationService;
+import io.github.lrobles917.servercraft.server.VoiceChatAddressService;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
@@ -190,6 +192,20 @@ public final class HeadlessMain {
         }
         output.println("memory: " + memoryResult.getValue().gigabytes() + " GB ("
                 + memoryResult.getValue().reason() + ")");
+        // A voice address that can't be set is a warning, never a reason not to start.
+        final OperationResult<String> voiceResult = new VoiceChatAddressService(
+                hostPaths,
+                HostNameResolver.createSystemResolver(),
+                commandRunner,
+                commandsResult.getValue().getRuntimeBinary())
+                .applyVoiceTunnelAddress(settings.tunnelAddresses().voiceAddress());
+        if (voiceResult.isFailure()) {
+            output.println("warning: " + voiceResult.getError().getErrorTitle() + ": "
+                    + voiceResult.getError().getErrorMessage() + " "
+                    + voiceResult.getError().getSuggestedAction());
+        } else if (!voiceResult.getValue().isBlank()) {
+            output.println("voice chat: " + voiceResult.getValue());
+        }
         output.println("ensuring the pack's server-files zip is cached and verified...");
         final OperationResult<String> keyResult = new EnvFileService()
                 .readCurseForgeApiKey(hostPaths.serverDataDirectory().resolve(".env"));
@@ -211,6 +227,8 @@ public final class HeadlessMain {
             return 1;
         }
         output.println("started: the server is coming up; the world saves on stop.");
+        settings.tunnelAddresses().gameAddress()
+                .ifPresent(gameAddress -> output.println("friends join at: " + gameAddress));
         return 0;
     }
 

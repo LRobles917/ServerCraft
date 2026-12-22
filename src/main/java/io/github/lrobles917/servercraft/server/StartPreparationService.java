@@ -6,6 +6,7 @@ import java.util.OptionalInt;
 
 import io.github.lrobles917.servercraft.compose.ComposeWriterService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
+import io.github.lrobles917.servercraft.compose.PlayitKeyFileService;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
@@ -18,7 +19,8 @@ import io.github.lrobles917.servercraft.settings.ServerSettings;
  * The last step before every Start, from the window or headless: resolve the heap by
  * the #10 priority order with the free RAM as it is right now, and rewrite
  * {@code compose.yaml} with it, so the container runs with the amount the owner saw.
- * Nothing here asks a question; warnings are preflight's job.
+ * The playit.gg tunnel agent is included exactly when its key is stored (#8). Nothing
+ * here asks a question; warnings are preflight's job.
  */
 public final class StartPreparationService implements Service {
 
@@ -27,6 +29,7 @@ public final class StartPreparationService implements Service {
     private final MemoryAllocationService memoryService;
     private final PackResolutionService packResolutionService;
     private final Map<String, String> environment;
+    private final PlayitKeyFileService playitKeyFileService = new PlayitKeyFileService();
 
     /**
      * @param hostPaths             where the server's files live
@@ -74,7 +77,8 @@ public final class StartPreparationService implements Service {
         }
         final MemoryAllocation memory = memoryResult.getValue();
         final OperationResult<Void> writeResult = composeWriterService.writeComposeFile(
-                hostPaths.serverDataDirectory().resolve("compose.yaml"), settings, pack, memory, hostPaths);
+                hostPaths.serverDataDirectory().resolve("compose.yaml"), settings, pack, memory, hostPaths,
+                playitKeyFileService.isKeyStored(hostPaths.getPlayitSecretKeyFile()));
         if (writeResult.isFailure()) {
             return OperationResult.failure(writeResult.getError());
         }
