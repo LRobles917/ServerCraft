@@ -72,9 +72,73 @@ class SettingsFileServiceTest {
                   "whitelistedPlayers": [],
                   "operators": [],
                   "difficulty": "normal",
-                  "viewDistance": 10
+                  "viewDistance": 10,
+                  "gameTunnelAddress": null,
+                  "voiceTunnelAddress": null
                 }
                 """, Files.readString(settingsFile));
+    }
+
+    @Test
+    void tunnelAddressesReadBackTheSame(@TempDir final Path configDirectory) {
+        final Path settingsFile = configDirectory.resolve("server.json");
+        final ServerSettings settings = new ServerSettings(
+                Optional.empty(), Optional.of(8), WorldType.NORMAL, 25565, 24454, "Our vault server",
+                List.of("SneakyHelix"), List.of(), "normal", 10,
+                new TunnelAddresses(Optional.of("edu-cgi.tun.ply.gg"), Optional.of("edu-imported.tun.ply.gg:49253")));
+        final SettingsFileService fileService = new SettingsFileService();
+
+        assertTrue(fileService.writeSettings(settingsFile, settings).isSuccess());
+        assertEquals(settings, fileService.readSettings(settingsFile).getValue());
+    }
+
+    @Test
+    void aFileFromBeforeTunnelsReadsAsNoTunnel(@TempDir final Path configDirectory) throws IOException {
+        final Path settingsFile = configDirectory.resolve("server.json");
+        Files.writeString(settingsFile, """
+                {"instanceDirectory": null, "memoryGigabytes": 8, "worldType": "normal",
+                 "gamePort": 25565, "voicePort": 24454, "motd": "Our vault server",
+                 "whitelistedPlayers": ["SneakyHelix"], "operators": [], "difficulty": "normal",
+                 "viewDistance": 10}
+                """);
+
+        final OperationResult<ServerSettings> readResult = new SettingsFileService().readSettings(settingsFile);
+
+        assertTrue(readResult.isSuccess());
+        assertEquals(TunnelAddresses.none(), readResult.getValue().tunnelAddresses());
+    }
+
+    @Test
+    void blankTunnelAddressesMeanNoTunnel() {
+        assertEquals(TunnelAddresses.none(), new TunnelAddresses(Optional.of("  "), Optional.of("")));
+    }
+
+    @Test
+    void addressesFriendsCannotUseAreRefused(@TempDir final Path configDirectory) {
+        final SettingsFileService fileService = new SettingsFileService();
+        final ServerSettings badGameAddress = ServerSettings.defaultSettings();
+        for (final TunnelAddresses badAddresses : List.of(
+                new TunnelAddresses(Optional.of("https://edu-cgi.tun.ply.gg"), Optional.empty()),
+                new TunnelAddresses(Optional.of("edu cgi"), Optional.empty()),
+                new TunnelAddresses(Optional.empty(), Optional.of("edu-imported.tun.ply.gg")),
+                new TunnelAddresses(Optional.empty(), Optional.of("edu-imported.tun.ply.gg:99999")))) {
+            final ServerSettings settings = new ServerSettings(
+                    badGameAddress.instanceDirectory(), badGameAddress.memoryGigabytes(), badGameAddress.worldType(),
+                    badGameAddress.gamePort(), badGameAddress.voicePort(), badGameAddress.motd(),
+                    badGameAddress.whitelistedPlayers(), badGameAddress.operators(), badGameAddress.difficulty(),
+                    badGameAddress.viewDistance(), badAddresses);
+            final OperationResult<Void> writeResult =
+                    fileService.writeSettings(configDirectory.resolve("server.json"), settings);
+            assertTrue(writeResult.isFailure(), badAddresses.toString());
+            assertEquals("Settings are not valid", writeResult.getError().getErrorTitle());
+        }
+    }
+
+    @Test
+    void aGameAddressMayCarryAPort() {
+        assertTrue(SettingsFileService.isGameAddress("edu-cgi.tun.ply.gg"));
+        assertTrue(SettingsFileService.isGameAddress("edu-cgi.tun.ply.gg:56317"));
+        assertTrue(SettingsFileService.isGameAddress("203.0.113.7:25565"));
     }
 
     @Test

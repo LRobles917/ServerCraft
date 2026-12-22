@@ -84,18 +84,8 @@ public final class ServerMemoryService implements Service {
         if (settingsResult.isFailure()) {
             return OperationResult.failure(settingsResult.getError());
         }
-        final ServerSettings currentSettings = settingsResult.getValue();
-        return settingsFileService.writeSettings(settingsFile, new ServerSettings(
-                currentSettings.instanceDirectory(),
-                chosenGigabytes,
-                currentSettings.worldType(),
-                currentSettings.gamePort(),
-                currentSettings.voicePort(),
-                currentSettings.motd(),
-                currentSettings.whitelistedPlayers(),
-                currentSettings.operators(),
-                currentSettings.difficulty(),
-                currentSettings.viewDistance()));
+        return settingsFileService.writeSettings(
+                settingsFile, settingsResult.getValue().withMemoryGigabytes(chosenGigabytes));
     }
 
     /**

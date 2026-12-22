@@ -143,7 +143,26 @@ public final class SettingsFileService implements Service {
             return Optional.of("memoryGigabytes must be between 1 and "
                     + MemoryAllocationService.LARGEST_ALLOWED_GIGABYTES + " when it is set");
         }
+        final Optional<String> gameAddress = settings.tunnelAddresses().gameAddress();
+        if (gameAddress.isPresent() && !isGameAddress(gameAddress.get())) {
+            return Optional.of("\"" + gameAddress.get() + "\" is not an address friends can type:"
+                    + " use a name like name.tun.ply.gg, optionally with :port");
+        }
+        final Optional<String> voiceAddress = settings.tunnelAddresses().voiceAddress();
+        if (voiceAddress.isPresent() && HostAndPort.parse(voiceAddress.get()).isEmpty()) {
+            return Optional.of("\"" + voiceAddress.get() + "\" is not a voice chat address:"
+                    + " use the tunnel's name and port, like name.tun.ply.gg:49253");
+        }
         return Optional.empty();
+    }
+
+    /**
+     * @param addressText what the owner typed as the address friends use
+     * @return true for a host name, or a host name with a port
+     */
+    static boolean isGameAddress(final String addressText) {
+        return HostAndPort.HOST_NAME_PATTERN.matcher(addressText).matches()
+                || HostAndPort.parse(addressText).isPresent();
     }
 
     private static OperationResult<ServerSettings> fromJsonObject(final JsonObject rootObject) {
@@ -167,7 +186,11 @@ public final class SettingsFileService implements Service {
                     requireStringList(rootObject, "whitelistedPlayers"),
                     requireStringList(rootObject, "operators"),
                     requireString(rootObject, "difficulty"),
-                    requireInt(rootObject, "viewDistance"));
+                    requireInt(rootObject, "viewDistance"),
+                    // Absent in files from before #8: no tunnel, which is what they meant.
+                    new TunnelAddresses(
+                            optionalString(rootObject, "gameTunnelAddress"),
+                            optionalString(rootObject, "voiceTunnelAddress")));
             final Optional<String> validationProblem = validate(settings);
             if (validationProblem.isPresent()) {
                 return OperationResult.failure(invalidSettingsError(validationProblem.get()));
@@ -194,6 +217,12 @@ public final class SettingsFileService implements Service {
         members.put("operators", stringListToJson(settings.operators()));
         members.put("difficulty", new JsonString(settings.difficulty()));
         members.put("viewDistance", new JsonNumber(String.valueOf(settings.viewDistance())));
+        members.put("gameTunnelAddress", settings.tunnelAddresses().gameAddress()
+                .<JsonValue>map(JsonString::new)
+                .orElse(new JsonNull()));
+        members.put("voiceTunnelAddress", settings.tunnelAddresses().voiceAddress()
+                .<JsonValue>map(JsonString::new)
+                .orElse(new JsonNull()));
         return new JsonObject(members);
     }
 

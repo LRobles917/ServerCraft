@@ -1,6 +1,7 @@
 package io.github.lrobles917.servercraft.headless;
 
 import java.io.PrintStream;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -10,6 +11,7 @@ import io.github.lrobles917.servercraft.compose.ComposeWriterService;
 import io.github.lrobles917.servercraft.compose.EnvFileService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.core.OperationResult;
+import io.github.lrobles917.servercraft.core.Sleeper;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.download.CurseForgeFileService;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
@@ -18,7 +20,10 @@ import io.github.lrobles917.servercraft.runtime.CommandRunner;
 import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
 import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
 import io.github.lrobles917.servercraft.runtime.RuntimeDetection;
+import io.github.lrobles917.servercraft.server.ConsoleReadinessService;
 import io.github.lrobles917.servercraft.server.ContainerCommandService;
+import io.github.lrobles917.servercraft.server.HostNameResolver;
+import io.github.lrobles917.servercraft.server.PlayerListSyncService;
 import io.github.lrobles917.servercraft.server.PreflightIssue;
 import io.github.lrobles917.servercraft.server.PreflightReport;
 import io.github.lrobles917.servercraft.server.PreflightService;
@@ -26,6 +31,7 @@ import io.github.lrobles917.servercraft.server.ServerLogTailer;
 import io.github.lrobles917.servercraft.server.ServerStatusDetail;
 import io.github.lrobles917.servercraft.server.ServerStatusService;
 import io.github.lrobles917.servercraft.server.StartPreparationService;
+import io.github.lrobles917.servercraft.server.VoiceChatAddressService;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
@@ -35,7 +41,9 @@ import io.github.lrobles917.servercraft.settings.SettingsFileService;
  * The headless entry point: drives the same Services as the window, without JavaFX, for
  * {@code servercraft --headless up|down|status|logs|backup}. {@code up} runs the same
  * preflight as the window (printing every warning), makes sure the server-files zip is
- * cached and verified, and starts the container detached; {@code down} is
+ * cached and verified, starts the container detached, then waits for the console and
+ * brings the server's whitelist and operators in line with the settings, as the window
+ * does (a sync that can't run is a warning, not a failed start); {@code down} is
  * {@code compose stop}, which saves the world; {@code status} answers through the same
  * status service; {@code logs} follows the container log until interrupted.
  * {@code backup} arrives with #6.
@@ -190,6 +198,18 @@ public final class HeadlessMain {
         }
         output.println("memory: " + memoryResult.getValue().gigabytes() + " GB ("
                 + memoryResult.getValue().reason() + ")");
+        // A voice address that can't be set is a warning, never a reason not to start.
+        final OperationResult<String> voiceResult = new VoiceChatAddressService(
+                hostPaths,
+                HostNameResolver.createSystemResolver(),
+                commandRunner,
+                commandsResult.getValue().getRuntimeBinary())
+                .applyVoiceTunnelAddress(settings.tunnelAddresses().voiceAddress());
+        if (voiceResult.isFailure()) {
+            printWarning(output, voiceResult.getError());
+        } else if (!voiceResult.getValue().isBlank()) {
+            output.println("voice chat: " + voiceResult.getValue());
+        }
         output.println("ensuring the pack's server-files zip is cached and verified...");
         final OperationResult<String> keyResult = new EnvFileService()
                 .readCurseForgeApiKey(hostPaths.serverDataDirectory().resolve(".env"));
@@ -211,7 +231,48 @@ public final class HeadlessMain {
             return 1;
         }
         output.println("started: the server is coming up; the world saves on stop.");
+        settings.tunnelAddresses().gameAddress()
+                .ifPresent(gameAddress -> output.println("friends join at: " + gameAddress));
+        syncPlayerListsWhenReady(settings, hostPaths, commandsResult.getValue(), output);
         return 0;
+    }
+
+    /**
+     * Waits for the console, then makes the server's whitelist and operators match the
+     * settings. The server already runs at this point, so anything that goes wrong is
+     * printed as a warning and the start still counts as a success.
+     */
+    private static void syncPlayerListsWhenReady(
+            final ServerSettings settings,
+            final HostPaths hostPaths,
+            final ContainerCommandService containerCommands,
+            final PrintStream output) {
+        output.println("waiting for the server's console to sync the whitelist and operators (up to "
+                + ConsoleReadinessService.DEFAULT_WAIT_LIMIT.toMinutes() + " minutes)...");
+        final OperationResult<Duration> readyResult = new ConsoleReadinessService(
+                containerCommands::isContainerRunning,
+                containerCommands::sendConsoleCommand,
+                Sleeper.createThreadSleeper(),
+                ConsoleReadinessService.DEFAULT_POLL_INTERVAL,
+                ConsoleReadinessService.DEFAULT_WAIT_LIMIT)
+                .waitForConsole();
+        if (readyResult.isFailure()) {
+            printWarning(output, readyResult.getError());
+            return;
+        }
+        output.println("console answered after about " + readyResult.getValue().toSeconds() + " s.");
+        final OperationResult<List<String>> syncResult = new PlayerListSyncService(
+                hostPaths.getServerWorldDirectory(), containerCommands::sendConsoleCommand)
+                .syncPlayerLists(settings.whitelistedPlayers(), settings.operators());
+        if (syncResult.isFailure()) {
+            printWarning(output, syncResult.getError());
+            return;
+        }
+        if (syncResult.getValue().isEmpty()) {
+            output.println("whitelist and operators already match the settings.");
+            return;
+        }
+        syncResult.getValue().forEach(commandReport -> output.println("synced: " + commandReport));
     }
 
     private static int runDown(
@@ -276,6 +337,11 @@ public final class HeadlessMain {
                 commandRunner,
                 detection.composeCommand(),
                 hostPaths.serverDataDirectory().resolve("compose.yaml")));
+    }
+
+    private static void printWarning(final PrintStream output, final UserFacingError warning) {
+        output.println("warning: " + warning.getErrorTitle() + ": " + warning.getErrorMessage()
+                + (warning.getSuggestedAction().isEmpty() ? "" : " " + warning.getSuggestedAction()));
     }
 
     private static void printError(final PrintStream output, final UserFacingError error) {

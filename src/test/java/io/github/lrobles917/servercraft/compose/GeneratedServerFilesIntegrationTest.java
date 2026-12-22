@@ -56,7 +56,8 @@ class GeneratedServerFilesIntegrationTest {
                         ServerSettings.defaultSettings(),
                         pack,
                         memory,
-                        hostPaths);
+                        hostPaths,
+                        false);
         assertTrue(composeWriteResult.isSuccess(), () -> composeWriteResult.isFailure()
                 ? composeWriteResult.getError().toString() : "unexpected failure");
         Files.createDirectories(generationDirectory.resolve("data"));

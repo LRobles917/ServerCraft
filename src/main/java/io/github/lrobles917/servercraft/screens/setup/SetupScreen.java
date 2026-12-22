@@ -17,12 +17,14 @@ import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.SettingsFileService;
+import io.github.lrobles917.servercraft.settings.TunnelAddresses;
 import io.github.lrobles917.servercraft.settings.WorldType;
 import io.github.lrobles917.servercraft.ui.ThemeSwitcher;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Hyperlink;
 import javafx.scene.control.Label;
@@ -44,9 +46,11 @@ import javafx.stage.DirectoryChooser;
 
 /**
  * The setup screen, shown on first run and from the server screen's Settings button.
- * Three sections: the user's own CurseForge API key; the server's name in the server
+ * Four sections: the user's own CurseForge API key; the server's name in the server
  * list and its world type (Sky Vaults by default); who can join (whitelist and
- * operators). A collapsed Advanced section takes the owner's optional CurseForge
+ * operators); and, optionally, play over the internet through playit.gg tunnels (#8):
+ * the agent's secret key and the game and voice chat addresses. A collapsed Advanced
+ * section takes the owner's optional CurseForge
  * instance folder, with a Browse button and a line saying what the folder holds.
  * Saving runs {@link SetupService}, which writes {@code server.json}, the {@code .env}
  * once, and the generated compose.yaml.
@@ -71,6 +75,10 @@ public final class SetupScreen extends Screen {
     private final TextArea whitelistField = new TextArea();
     private final TextArea operatorsField = new TextArea();
     private final TextField instanceDirectoryField = new TextField();
+    private final PasswordField playitKeyField = new PasswordField();
+    private final CheckBox removePlayitKeyCheckBox = new CheckBox("Turn the tunnel off and forget the key");
+    private final TextField gameTunnelField = new TextField();
+    private final TextField voiceTunnelField = new TextField();
     private final Label instanceCheckLabel = new Label();
 
     private String lastCheckedInstanceText = "";
@@ -138,6 +146,7 @@ public final class SetupScreen extends Screen {
                 createKeySection(isKeyStored),
                 createServerSection(currentSettings),
                 createPlayersSection(currentSettings),
+                createInternetSection(currentSettings, setupService.isPlayitKeyStored()),
                 createAdvancedSection(currentSettings));
         columnBox.getStyleClass().add("setup-column");
         columnBox.setMaxWidth(640);
@@ -252,6 +261,50 @@ public final class SetupScreen extends Screen {
         final HBox playersRow = new HBox(12, whitelistColumn, operatorsColumn);
 
         return createSectionCard("3 \u00b7 WHO CAN JOIN", playersRow);
+    }
+
+    private VBox createInternetSection(final ServerSettings currentSettings, final boolean isPlayitKeyStored) {
+        final Label sectionNote = createFieldNote("Friends outside your network join through free playit.gg"
+                + " tunnels. Leave this empty to play on your own network only.");
+
+        playitKeyField.setPromptText(isPlayitKeyStored ? "Stored. Leave empty to keep it" : "Paste the agent's secret key");
+        final Hyperlink playitLink = new Hyperlink("Get a key on playit.gg \u2197");
+        playitLink.getStyleClass().add("web-link");
+        playitLink.setOnAction(ignoredEvent -> {
+            webPageOpener.accept(SetupService.PLAYIT_AGENTS_URL);
+            playitLink.setVisited(false);
+        });
+        final HBox keyLabelRow = new HBox(8, createFieldLabel("playit.gg secret key"), playitLink);
+        keyLabelRow.setAlignment(Pos.BASELINE_LEFT);
+        removePlayitKeyCheckBox.setVisible(isPlayitKeyStored);
+        removePlayitKeyCheckBox.managedProperty().bind(removePlayitKeyCheckBox.visibleProperty());
+        removePlayitKeyCheckBox.selectedProperty().addListener((observable, wasSelected, isSelected) ->
+                playitKeyField.setDisable(isSelected));
+
+        gameTunnelField.setText(currentSettings.tunnelAddresses().gameAddress().orElse(""));
+        gameTunnelField.setPromptText("e.g. name.tun.ply.gg");
+        voiceTunnelField.setText(currentSettings.tunnelAddresses().voiceAddress().orElse(""));
+        voiceTunnelField.setPromptText("e.g. name.tun.ply.gg:49253");
+        final VBox gameColumn = new VBox(6,
+                createFieldLabel("Address friends type"), gameTunnelField,
+                createFieldNote("Your Minecraft Java tunnel. Shared from the server screen."));
+        final VBox voiceColumn = new VBox(6,
+                createFieldLabel("Voice chat tunnel"), voiceTunnelField,
+                createFieldNote("Your voice chat (UDP) tunnel, with its port."));
+        HBox.setHgrow(gameColumn, Priority.ALWAYS);
+        HBox.setHgrow(voiceColumn, Priority.ALWAYS);
+        gameColumn.setMaxWidth(Double.MAX_VALUE);
+        voiceColumn.setMaxWidth(Double.MAX_VALUE);
+        gameColumn.setPrefWidth(0);
+        voiceColumn.setPrefWidth(0);
+        final HBox addressRow = new HBox(12, gameColumn, voiceColumn);
+
+        return createSectionCard("4 \u00b7 PLAY OVER THE INTERNET (OPTIONAL)",
+                sectionNote,
+                keyLabelRow,
+                playitKeyField,
+                removePlayitKeyCheckBox,
+                addressRow);
     }
 
     private TitledPane createAdvancedSection(final ServerSettings currentSettings) {
@@ -386,6 +439,10 @@ public final class SetupScreen extends Screen {
         final List<String> whitelistedPlayers = splitLines(whitelistField.getText());
         final List<String> operators = splitLines(operatorsField.getText());
         final String apiKey = apiKeyField.getText().trim();
+        final String playitKey = playitKeyField.getText().trim();
+        final boolean removePlayitKey = removePlayitKeyCheckBox.isSelected();
+        final TunnelAddresses tunnelAddresses = new TunnelAddresses(
+                Optional.of(gameTunnelField.getText()), Optional.of(voiceTunnelField.getText()));
         backgroundTaskRunner.runInBackground(
                 () -> setupService.saveSetup(new ServerSettings(
                         instanceDirectoryText.isEmpty()
@@ -399,7 +456,8 @@ public final class SetupScreen extends Screen {
                         whitelistedPlayers,
                         operators,
                         currentSettings.difficulty(),
-                        currentSettings.viewDistance()), apiKey),
+                        currentSettings.viewDistance(),
+                        tunnelAddresses), apiKey, playitKey, removePlayitKey),
                 saveResult -> {
                     if (saveResult.isFailure()) {
                         errorReporter.reportError(saveResult.getError());

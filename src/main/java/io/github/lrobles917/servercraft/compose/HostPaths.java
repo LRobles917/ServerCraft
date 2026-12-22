@@ -24,4 +24,12 @@ public record HostPaths(Path serverDataDirectory, Path serverCacheDirectory) {
     public Path getServerWorldDirectory() {
         return serverDataDirectory.resolve("data");
     }
+
+    /**
+     * @return the owner-only file holding the playit.gg agent's secret key; the tunnel
+     *         agent runs only when it exists
+     */
+    public Path getPlayitSecretKeyFile() {
+        return serverDataDirectory.resolve(PlayitKeyFileService.KEY_FILE_NAME);
+    }
 }

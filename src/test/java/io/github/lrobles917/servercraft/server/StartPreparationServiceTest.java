@@ -1,6 +1,7 @@
 package io.github.lrobles917.servercraft.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -61,6 +62,19 @@ class StartPreparationServiceTest {
         final String composeText = Files.readString(dataDirectory.resolve("compose.yaml"));
         assertTrue(composeText.contains("MEMORY: 8G"));
         assertTrue(composeText.contains("mem_limit: 10g"), composeText);
+    }
+
+    @Test
+    void theTunnelAgentRunsExactlyWhenAPlayitKeyIsStored(
+            @TempDir final Path dataDirectory, @TempDir final Path cacheDirectory) throws IOException {
+        final StartPreparationService preparation = preparationAt(dataDirectory, cacheDirectory, Map.of());
+        assertTrue(preparation.prepareComposeFile(settingsWithMemory(Optional.of(8)), OptionalInt.empty()).isSuccess());
+        assertFalse(Files.readString(dataDirectory.resolve("compose.yaml")).contains("playit"));
+
+        Files.writeString(dataDirectory.resolve("playit-secret-key"), "0123456789abcdef".repeat(4));
+        assertTrue(preparation.prepareComposeFile(settingsWithMemory(Optional.of(8)), OptionalInt.empty()).isSuccess());
+
+        assertTrue(Files.readString(dataDirectory.resolve("compose.yaml")).contains("  playit:\n"));
     }
 
     @Test

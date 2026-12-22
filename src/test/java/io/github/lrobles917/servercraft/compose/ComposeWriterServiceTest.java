@@ -49,7 +49,8 @@ class ComposeWriterServiceTest {
                         ServerSettings.defaultSettings(),
                         builtInPack(),
                         new MemoryAllocation(8, "suggested from 11.2 GB free", MemorySource.SUGGESTED),
-                        LINUX_PATHS);
+                        LINUX_PATHS,
+                        false);
 
         assertTrue(yamlResult.isSuccess());
         assertEquals("""
@@ -57,9 +58,23 @@ class ComposeWriterServiceTest {
                 name: servercraft
 
                 services:
+                  # Owns the network and the published ports. The server and the tunnel agent
+                  # join it, so either can restart without cutting the other off.
+                  network:
+                    image: docker.io/library/alpine:3
+                    container_name: servercraft-network
+                    command: ["sh", "-c", "trap 'exit 0' TERM; while true; do sleep 3600 & wait $$!; done"]
+                    restart: unless-stopped
+                    ports:
+                      - "25565:25565/tcp"
+                      - "24454:24454/udp"
+
                   minecraft:
                     image: docker.io/itzg/minecraft-server:java17
                     container_name: servercraft
+                    network_mode: "service:network"
+                    depends_on:
+                      - network
                     environment:
                       EULA: "TRUE"
                       TYPE: FORGE
@@ -87,9 +102,6 @@ class ComposeWriterServiceTest {
                     mem_limit: 10g
                     stop_grace_period: 2m
                     restart: unless-stopped
-                    ports:
-                      - "25565:25565/tcp"
-                      - "24454:24454/udp"
                     volumes:
                       - /home/owner/.local/share/servercraft/data:/data:Z
                       - /home/owner/.cache/servercraft/downloads/10203038/server-files.zip:/packs/server-files.zip:ro,Z
@@ -103,14 +115,18 @@ class ComposeWriterServiceTest {
                         ServerSettings.defaultSettings(),
                         builtInPack(),
                         new MemoryAllocation(8, "set in the settings", MemorySource.SETTINGS),
-                        LINUX_PATHS);
+                        LINUX_PATHS,
+                        true);
 
         assertTrue(yamlResult.isSuccess());
         final String yaml = yamlResult.getValue();
         assertFalse(yaml.contains(":Z"));
+        assertFalse(yaml.contains(",Z"));
         assertTrue(yaml.contains("volumes:\n"
                 + "      - /home/owner/.local/share/servercraft/data:/data\n"
                 + "      - /home/owner/.cache/servercraft/downloads/10203038/server-files.zip:/packs/server-files.zip:ro\n"));
+        assertTrue(yaml.contains(
+                "      - /home/owner/.local/share/servercraft/playit-secret-key:/run/secrets/playit-secret-key:ro\n"));
     }
 
     @Test
@@ -124,7 +140,8 @@ class ComposeWriterServiceTest {
                         customSettings,
                         builtInPack(),
                         new MemoryAllocation(6, "set in the settings", MemorySource.SETTINGS),
-                        LINUX_PATHS);
+                        LINUX_PATHS,
+                        false);
 
         assertTrue(yamlResult.isSuccess());
         final String yaml = yamlResult.getValue();
@@ -139,17 +156,80 @@ class ComposeWriterServiceTest {
     }
 
     @Test
+    void aStoredPlayitKeyAddsTheTunnelAgentOnTheSharedNetwork() {
+        final OperationResult<String> yamlResult = new ComposeWriterService(true)
+                .generateComposeYaml(
+                        ServerSettings.defaultSettings(),
+                        builtInPack(),
+                        new MemoryAllocation(8, "chosen by you", MemorySource.SETTINGS),
+                        LINUX_PATHS,
+                        true);
+
+        assertTrue(yamlResult.isSuccess());
+        assertTrue(yamlResult.getValue().endsWith("""
+
+                  # The playit.gg tunnel agent: friends outside this network join through it.
+                  # It reaches the server at 127.0.0.1, the tunnels' default local address.
+                  playit:
+                    image: ghcr.io/playit-cloud/playit-agent:latest
+                    container_name: servercraft-playit
+                    network_mode: "service:network"
+                    depends_on:
+                      - network
+                    environment:
+                      # The key stays in its own owner-only file, never in the environment.
+                      SECRET_KEY_FILE: /run/secrets/playit-secret-key
+                    restart: unless-stopped
+                    volumes:
+                      - /home/owner/.local/share/servercraft/playit-secret-key:/run/secrets/playit-secret-key:ro,Z
+                """), yamlResult.getValue());
+    }
+
+    @Test
+    void withoutAPlayitKeyThereIsNoTunnelAgent() {
+        final OperationResult<String> yamlResult = new ComposeWriterService(true)
+                .generateComposeYaml(
+                        ServerSettings.defaultSettings(),
+                        builtInPack(),
+                        new MemoryAllocation(8, "chosen by you", MemorySource.SETTINGS),
+                        LINUX_PATHS,
+                        false);
+
+        assertTrue(yamlResult.isSuccess());
+        assertFalse(yamlResult.getValue().contains("playit"));
+        assertFalse(yamlResult.getValue().contains("SECRET_KEY"));
+    }
+
+    @Test
+    void onlyTheNetworkHolderPublishesPorts() {
+        final OperationResult<String> yamlResult = new ComposeWriterService(true)
+                .generateComposeYaml(
+                        ServerSettings.defaultSettings(),
+                        builtInPack(),
+                        new MemoryAllocation(8, "chosen by you", MemorySource.SETTINGS),
+                        LINUX_PATHS,
+                        true);
+
+        assertTrue(yamlResult.isSuccess());
+        final String yaml = yamlResult.getValue();
+        assertEquals(1, yaml.split("\n    ports:\n", -1).length - 1, "one ports: block");
+        assertTrue(yaml.indexOf("    ports:") < yaml.indexOf("  minecraft:"), "ports belong to the holder");
+        assertEquals(2, yaml.split("network_mode: \"service:network\"", -1).length - 1,
+                "the server and the agent both join the holder's network");
+    }
+
+    @Test
     void theWrittenFileMatchesTheGeneratedText(@TempDir final Path dataDirectory)
             throws IOException {
         final ComposeWriterService writer = new ComposeWriterService(true);
         final OperationResult<String> yamlResult = writer.generateComposeYaml(
                 ServerSettings.defaultSettings(), builtInPack(),
-                new MemoryAllocation(8, "suggested from 11.2 GB free", MemorySource.SUGGESTED), LINUX_PATHS);
+                new MemoryAllocation(8, "suggested from 11.2 GB free", MemorySource.SUGGESTED), LINUX_PATHS, true);
 
         final OperationResult<Void> writeResult = writer.writeComposeFile(
                 dataDirectory.resolve("compose.yaml"),
                 ServerSettings.defaultSettings(), builtInPack(),
-                new MemoryAllocation(8, "suggested from 11.2 GB free", MemorySource.SUGGESTED), LINUX_PATHS);
+                new MemoryAllocation(8, "suggested from 11.2 GB free", MemorySource.SUGGESTED), LINUX_PATHS, true);
 
         assertTrue(writeResult.isSuccess());
         assertEquals(yamlResult.getValue(),

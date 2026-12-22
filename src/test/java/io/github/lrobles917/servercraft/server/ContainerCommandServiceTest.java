@@ -47,14 +47,14 @@ class ContainerCommandServiceTest {
     @Test
     void startRunsComposeUpDetachedOnTheGeneratedFile() {
         final RecordingRunner runner = new RecordingRunner();
-        runner.answersByCommand.put("podman compose -f /data/server/compose.yaml up -d",
+        runner.answersByCommand.put("podman compose -f /data/server/compose.yaml up -d --remove-orphans",
                 new CommandOutput(0, ""));
 
         final OperationResult<Void> startResult = service(runner).startServer();
 
         assertTrue(startResult.isSuccess());
         assertEquals(
-                List.of("podman", "compose", "-f", "/data/server/compose.yaml", "up", "-d"),
+                List.of("podman", "compose", "-f", "/data/server/compose.yaml", "up", "-d", "--remove-orphans"),
                 runner.recordedCommands.getFirst());
     }
 
@@ -75,7 +75,7 @@ class ContainerCommandServiceTest {
     @Test
     void aFailingComposeCommandIsAReadableError() {
         final RecordingRunner runner = new RecordingRunner();
-        runner.answersByCommand.put("podman compose -f /data/server/compose.yaml up -d",
+        runner.answersByCommand.put("podman compose -f /data/server/compose.yaml up -d --remove-orphans",
                 new CommandOutput(1, "no such network"));
 
         final OperationResult<Void> startResult = service(runner).startServer();
@@ -100,6 +100,20 @@ class ContainerCommandServiceTest {
         assertEquals(false, service(exitedRunner).isContainerRunning().getValue());
         assertEquals(false, service(stoppedRunner).isContainerRunning().getValue());
         assertEquals(true, service(runningRunner).isContainerRunning().getValue());
+    }
+
+    @Test
+    void theTunnelAgentIsCheckedByItsOwnContainer() {
+        final RecordingRunner noAgentRunner = new RecordingRunner();
+        noAgentRunner.answersByCommand.put("podman inspect --format {{.State.Running}} servercraft-playit",
+                new CommandOutput(125, "Error: no such container servercraft-playit"));
+        final RecordingRunner agentRunner = new RecordingRunner();
+        agentRunner.answersByCommand.put("podman inspect --format {{.State.Running}} servercraft-playit",
+                new CommandOutput(0, "true\n"));
+
+        assertEquals(false, service(noAgentRunner).isTunnelAgentRunning().getValue());
+        assertEquals(true, service(agentRunner).isTunnelAgentRunning().getValue());
+        assertEquals("podman", service(agentRunner).getRuntimeBinary());
     }
 
     @Test
