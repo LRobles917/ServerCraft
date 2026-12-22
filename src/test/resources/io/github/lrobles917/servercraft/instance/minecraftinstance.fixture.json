@@ -1,0 +1,25 @@
+{
+  "projectID": 1503412,
+  "fileID": 10203019,
+  "baseModLoader": {
+    "name": "forge-40.3.11",
+    "type": 1,
+    "forgeVersion": "40.3.11",
+    "minecraftVersion": "1.18.2"
+  },
+  "installedModpack": {
+    "addonID": 1503412,
+    "installedFile": {
+      "id": 10203019,
+      "alternateFileId": 10203038
+    }
+  },
+  "installedAddons": [
+    { "addonID": 274259, "name": "Carry On", "categorySection": { "name": "Mods" }, "installedFile": { "id": 5141758 } },
+    { "addonID": 1023364, "name": "Armor Auto Swap", "categorySection": { "name": "Mods" }, "installedFile": { "id": 5766975 } },
+    { "addonID": 361977, "name": "Automatic Tool Swap", "categorySection": { "name": "Mods" }, "installedFile": { "id": 3893860 } },
+    { "addonID": 678384, "name": "Solas Shader", "categorySection": { "name": "Shaders" }, "installedFile": { "id": 9404497 } },
+    { "addonID": 817461, "name": "JJElytraSwap", "categorySection": { "name": "Mods" }, "installedFile": { "id": 4391121 } },
+    { "addonID": 238222, "name": "Just Enough Items (JEI)", "categorySection": { "name": "Mods" }, "installedFile": { "id": 5846864 } }
+  ]
+}
