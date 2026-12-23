@@ -160,7 +160,8 @@ abstract class PackageInstallerTask : DefaultTask() {
         )
         // JavaFX loads GTK and OpenGL from inside its jars, where jpackage can't see it.
         "rpm" -> getLinuxArguments("gtk3, libXtst, libXxf86vm, mesa-libGL")
-        "deb" -> getLinuxArguments("libgtk-3-0, libxtst6, libxxf86vm1, libgl1")
+        "deb" -> getLinuxArguments("libgtk-3-0, libxtst6, libxxf86vm1, libgl1") +
+            listOf("--resource-dir", getPackagingFile("deb"))
         else -> throw GradleException("Unknown installer type: ${installerType.get()}")
     }
 
