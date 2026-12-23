@@ -16,6 +16,8 @@ $ConsoleLauncher = Join-Path $InstallDirectory 'ServerCraft-headless.exe'
 $SettingsDirectory = Join-Path $env:APPDATA 'ServerCraft'
 $CacheDirectory = Join-Path $env:LOCALAPPDATA 'ServerCraft\cache'
 $WindowSeconds = 20
+# The --win-upgrade-uuid in build.gradle.kts.
+$UpgradeCode = '{FCFEFB8F-7EC8-4E5A-A893-BD8584CD9AC3}'
 
 function Assert-True([bool] $Condition, [string] $Message) {
     if (-not $Condition) { throw "FAILED: $Message" }
@@ -31,10 +33,26 @@ function Invoke-Installer([string] $Action, [string] $File) {
     }
 }
 
+# Asks Windows Installer for every installed ServerCraft, found by its upgrade code.
 function Get-InstalledVersions {
-    @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
-        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'ServerCraft' } |
-        ForEach-Object { $_.DisplayVersion })
+    $WindowsInstaller = New-Object -ComObject WindowsInstaller.Installer
+    $GetProperty = [System.Reflection.BindingFlags]::GetProperty
+    $ProductCodes = @([System.__ComObject].InvokeMember(
+        'RelatedProducts', $GetProperty, $null, $WindowsInstaller, @($UpgradeCode)))
+    foreach ($ProductCode in $ProductCodes) {
+        [System.__ComObject].InvokeMember(
+            'ProductInfo', $GetProperty, $null, $WindowsInstaller, @($ProductCode, 'VersionString'))
+    }
+}
+
+# The registry keys behind the "Installed apps" page in Windows Settings.
+function Get-InstalledAppsEntries {
+    @('HKCU:', 'HKLM:') |
+        ForEach-Object { "$_\Software\Microsoft\Windows\CurrentVersion\Uninstall" } |
+        Where-Object { Test-Path $_ } |
+        Get-ChildItem |
+        Where-Object { $_.GetValue('DisplayName') -eq 'ServerCraft' -and -not $_.GetValue('SystemComponent') } |
+        ForEach-Object { $_.Name }
 }
 
 function Save-Screenshot([string] $File) {
@@ -55,7 +73,11 @@ Assert-True (Test-Path $ConsoleLauncher) "$ConsoleLauncher is missing"
 $Shortcuts = @(Get-ChildItem -Recurse -Filter 'ServerCraft*.lnk' `
     ([Environment]::GetFolderPath('Programs')), ([Environment]::GetFolderPath('Desktop')))
 Assert-True ($Shortcuts.Count -eq 2) "expected a Start menu and a desktop shortcut, found: $($Shortcuts.FullName)"
+$InstalledAppsEntries = @(Get-InstalledAppsEntries)
+Assert-True ($InstalledAppsEntries.Count -eq 1) `
+    "expected one entry in Installed apps, found: $InstalledAppsEntries"
 Write-Host "ok: installed to $InstallDirectory with its two shortcuts"
+Write-Host "ok: listed in Installed apps: $InstalledAppsEntries"
 
 # The same way the "Start when I log in" script runs it: from a .cmd, output to a file.
 $CommandFile = Join-Path $env:TEMP 'servercraft-status.cmd'
@@ -87,9 +109,9 @@ foreach ($Marker in $SettingsMarker, $CacheMarker) {
     Set-Content $Marker 'keep'
 }
 
-$FirstVersions = Get-InstalledVersions
+$FirstVersions = @(Get-InstalledVersions)
 Invoke-Installer '/i' $UpdateInstaller
-$UpdatedVersions = Get-InstalledVersions
+$UpdatedVersions = @(Get-InstalledVersions)
 Assert-True ($UpdatedVersions.Count -eq 1 -and $UpdatedVersions[0] -ne $FirstVersions[0]) `
     "the update did not replace $FirstVersions; installed now: $UpdatedVersions"
 Assert-True (Test-Path $WindowLauncher) 'the update removed the app'

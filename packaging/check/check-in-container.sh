@@ -18,7 +18,9 @@ case "$INSTALLER" in
         REMOVE_COMMAND="dnf -yq remove servercraft" ;;
     *.deb)
         # --no-install-recommends proves that the package itself asks for all it needs.
-        INSTALL_COMMAND="apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends /project/$INSTALLER xvfb xauth"
+        # Every desktop has the applications folder; a bare container doesn't, and
+        # xdg-desktop-menu then fails the installation.
+        INSTALL_COMMAND="mkdir -p /usr/share/applications && apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends /project/$INSTALLER xvfb xauth"
         REMOVE_COMMAND="apt-get -yqq remove servercraft" ;;
     *) echo "not an .rpm or .deb: $INSTALLER" >&2; exit 2 ;;
 esac
