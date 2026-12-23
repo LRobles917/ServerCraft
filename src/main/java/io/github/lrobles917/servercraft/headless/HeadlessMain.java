@@ -1,6 +1,7 @@
 package io.github.lrobles917.servercraft.headless;
 
 import java.io.PrintStream;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
@@ -29,6 +30,8 @@ import io.github.lrobles917.servercraft.server.PlayerListSyncService;
 import io.github.lrobles917.servercraft.server.PreflightIssue;
 import io.github.lrobles917.servercraft.server.PreflightReport;
 import io.github.lrobles917.servercraft.server.PreflightService;
+import io.github.lrobles917.servercraft.server.ServerFilesUnpackOutcome;
+import io.github.lrobles917.servercraft.server.ServerFilesUnpackService;
 import io.github.lrobles917.servercraft.server.ServerLogTailer;
 import io.github.lrobles917.servercraft.server.ServerStatusDetail;
 import io.github.lrobles917.servercraft.server.ServerStatusService;
@@ -208,6 +211,24 @@ public final class HeadlessMain {
         }
         output.println("memory: " + memoryResult.getValue().gigabytes() + " GB ("
                 + memoryResult.getValue().reason() + ")");
+        output.println("ensuring the pack's server-files zip is cached and verified...");
+        final OperationResult<String> keyResult = new EnvFileService()
+                .readCurseForgeApiKey(hostPaths.serverDataDirectory().resolve(".env"));
+        final OperationResult<Path> zipResult = keyResult.isFailure()
+                ? OperationResult.failure(keyResult.getError())
+                : keyResult.flatMap(storedKey -> new CurseForgeFileService(storedKey)
+                        .ensureServerFilesZip(pack, hostPaths.serverCacheDirectory()));
+        if (zipResult.isFailure()) {
+            printError(output, zipResult.getError());
+            return 1;
+        }
+        final OperationResult<ServerFilesUnpackOutcome> unpackResult = new ServerFilesUnpackService(hostPaths)
+                .unpackServerFiles(zipResult.getValue(), output::println);
+        if (unpackResult.isFailure()) {
+            printError(output, unpackResult.getError());
+            return 1;
+        }
+        // After the unpack: the pack has its own voice chat config, which would replace the address.
         // A voice address that can't be set is a warning, never a reason not to start.
         final OperationResult<String> voiceResult = new VoiceChatAddressService(
                 hostPaths,
@@ -219,17 +240,6 @@ public final class HeadlessMain {
             printWarning(output, voiceResult.getError());
         } else if (!voiceResult.getValue().isBlank()) {
             output.println("voice chat: " + voiceResult.getValue());
-        }
-        output.println("ensuring the pack's server-files zip is cached and verified...");
-        final OperationResult<String> keyResult = new EnvFileService()
-                .readCurseForgeApiKey(hostPaths.serverDataDirectory().resolve(".env"));
-        final OperationResult<?> zipResult = keyResult.isFailure()
-                ? OperationResult.failure(keyResult.getError())
-                : keyResult.flatMap(storedKey -> new CurseForgeFileService(storedKey)
-                        .ensureServerFilesZip(pack, hostPaths.serverCacheDirectory()));
-        if (zipResult.isFailure()) {
-            printError(output, zipResult.getError());
-            return 1;
         }
         final OperationResult<Void> startResult = commandsResult.getValue().startServer();
         if (startResult.isFailure()) {

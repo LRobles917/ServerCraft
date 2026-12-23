@@ -74,6 +74,13 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   file `10203038`, which the instance records as `alternateFileId`.
   `TYPE=AUTO_CURSEFORGE` does not work with the owner's key. Details and the working
   setup: `docs/spike-findings.md`, `spike/route-a.compose.yaml`.
+- **Unpacking the pack (decided in #25):** ServerCraft unpacks the server-files zip into
+  the data folder before the container starts (`ServerFilesUnpackService`). The image's own
+  unpack makes about 2.3 million small reads and writes, which takes many silent minutes over
+  Docker Desktop's shared folders. It writes the image's own `manifest.txt` and
+  `.generic_pack.sum` (last), so the image skips the step. Where the data folder isn't
+  writable (rootless Podman, after the first start) the image still does it. It must run
+  before `VoiceChatAddressService`: the pack ships an empty `voice_host`.
 - **Packs (decided in #40):** a pack is a `PackDefinition` and comes from a `PackSource`; the
   built-in one is `BuiltInPackSource`. The definition holds everything that differs between
   packs: IDs, loader (`ModLoader`), Java version, the pack's own world types, RAM guidance
