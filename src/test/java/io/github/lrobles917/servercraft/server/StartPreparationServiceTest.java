@@ -15,6 +15,7 @@ import java.util.OptionalInt;
 import io.github.lrobles917.servercraft.compose.ComposeWriterService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.core.OperationResult;
+import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
@@ -45,7 +46,7 @@ class StartPreparationServiceTest {
                 new HostPaths(dataDirectory, cacheDirectory),
                 new ComposeWriterService(true),
                 new MemoryAllocationService(() -> MEMINFO_11_GB_FREE),
-                new PackResolutionService(),
+                new PackResolutionService(new ModClassificationService()),
                 environment);
     }
 

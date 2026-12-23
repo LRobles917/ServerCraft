@@ -13,7 +13,7 @@ plugins {
 
 group = "io.github.lrobles917"
 // -PinstallerVersion lets the installer checks build an "update" to install over this one.
-version = providers.gradleProperty("installerVersion").getOrElse("1.0.1")
+version = providers.gradleProperty("installerVersion").getOrElse("1.0.2")
 
 java {
     toolchain {

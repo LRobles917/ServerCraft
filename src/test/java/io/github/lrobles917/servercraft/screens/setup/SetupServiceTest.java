@@ -12,6 +12,9 @@ import java.util.Map;
 import java.util.Optional;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
+import io.github.lrobles917.servercraft.pack.ModReference;
+import io.github.lrobles917.servercraft.pack.ModSide;
+import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.TunnelAddresses;
@@ -103,24 +106,9 @@ class SetupServiceTest {
             @TempDir final Path homeDirectory, @TempDir final Path configDirectory,
             @TempDir final Path dataDirectory, @TempDir final Path cacheDirectory,
             @TempDir final Path instanceDirectory) throws IOException {
-        Files.writeString(instanceDirectory.resolve("minecraftinstance.json"), """
-                {
-                  "projectID": 1503412,
-                  "fileID": 10203019,
-                  "baseModLoader": { "forgeVersion": "40.3.11", "minecraftVersion": "1.18.2" },
-                  "installedModpack": {
-                    "installedFile": { "id": 10203019, "alternateFileId": 10203038 }
-                  },
-                  "installedAddons": [
-                    { "addonID": 274259, "name": "Carry On", "installedFile": { "id": 5141758 } },
-                    { "addonID": 999999, "name": "Mystery Mod", "installedFile": { "id": 111 } }
-                  ]
-                }
-                """);
-        Files.writeString(instanceDirectory.resolve("manifest.json"), """
-                { "name": "Vault Hunters Third Edition Remastered", "version": "4.0.3",
-                  "minecraft": { "version": "1.18.2", "modLoaders": [ { "id": "forge-40.3.11", "primary": true } ] },
-                  "files": [ ] }
+        writeInstance(instanceDirectory, """
+                { "addonID": 274259, "name": "Carry On", "installedFile": { "id": 5141758 } },
+                { "addonID": 999999, "name": "Mystery Mod", "installedFile": { "id": 111 } }
                 """);
         final AppPathsService appPaths =
                 appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
@@ -131,7 +119,37 @@ class SetupServiceTest {
         assertTrue(saveResult.isFailure());
         assertEquals("Mods need classifying", saveResult.getError().getErrorTitle());
         assertTrue(saveResult.getError().getErrorMessage().contains("Mystery Mod"));
-        assertTrue(saveResult.getError().getSuggestedAction().contains("mod-sides.json"));
+        assertFalse(Files.exists(configDirectory.resolve("servercraft/server.json")),
+                "a refused save changes nothing");
+    }
+
+    @Test
+    void answeringAboutAnUnknownModLetsTheSaveThroughAndIsRemembered(
+            @TempDir final Path homeDirectory, @TempDir final Path configDirectory,
+            @TempDir final Path dataDirectory, @TempDir final Path cacheDirectory,
+            @TempDir final Path instanceDirectory) throws IOException {
+        writeInstance(instanceDirectory, """
+                { "addonID": 888888, "name": "Pretty Tooltips", "installedFile": { "id": 110 } },
+                { "addonID": 999999, "name": "Mystery Mod", "installedFile": { "id": 111 } }
+                """);
+        final AppPathsService appPaths =
+                appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
+        final SetupService setupService = new SetupService(appPaths, true);
+        assertEquals(List.of("Pretty Tooltips", "Mystery Mod"),
+                setupService.findUnknownMods(Optional.of(instanceDirectory)).getValue().stream()
+                        .map(ModReference::displayName).toList());
+
+        assertTrue(setupService.saveModSides(Map.of(888888, ModSide.CLIENT, 999999, ModSide.BOTH)).isSuccess());
+
+        final OperationResult<String> saveResult =
+                setupService.saveSetup(settingsWith(Optional.of(instanceDirectory)), "test-key");
+        assertTrue(saveResult.isSuccess(), () -> saveResult.getError().toString());
+        final String composeContent = read(dataDirectory.resolve("servercraft/compose.yaml"));
+        assertTrue(composeContent.contains("999999:111"), composeContent);
+        assertFalse(composeContent.contains("888888"), composeContent);
+        // What Start and --headless up use: the same folder, a new service.
+        assertEquals(List.of(), PackResolutionService.createForConfigDirectory(appPaths.getConfigDirectory())
+                .resolvePack(Optional.of(instanceDirectory)).getValue().unknownMods());
     }
 
     @Test
@@ -183,7 +201,7 @@ class SetupServiceTest {
     }
 
     @Test
-    void checkingAnInstanceWithAnUnknownModAsksTheOwner(
+    void checkingAnInstanceWithAnUnknownModSaysThatSavingAsks(
             @TempDir final Path homeDirectory, @TempDir final Path instanceDirectory) throws IOException {
         writeInstance(instanceDirectory, """
                 { "addonID": 999999, "name": "Mystery Mod", "installedFile": { "id": 111 } }
@@ -193,9 +211,9 @@ class SetupServiceTest {
                 appPathsAt(homeDirectory, homeDirectory, homeDirectory, homeDirectory), true)
                 .checkInstanceFolder(instanceDirectory);
 
-        assertTrue(checkResult.isFailure());
-        assertEquals("Mods need classifying", checkResult.getError().getErrorTitle());
-        assertTrue(checkResult.getError().getErrorMessage().contains("Mystery Mod"));
+        assertTrue(checkResult.isSuccess());
+        assertEquals("Found Vault Hunters Third Edition Remastered 4.0.3"
+                + " \u00b7 saving asks you about Mystery Mod", checkResult.getValue());
     }
 
     private static void writeInstance(final Path instanceDirectory, final String addonsJson)

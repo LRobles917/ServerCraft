@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 
@@ -14,6 +15,7 @@ import io.github.lrobles917.servercraft.core.ErrorReporter;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Screen;
 import io.github.lrobles917.servercraft.core.UserFacingError;
+import io.github.lrobles917.servercraft.pack.ModSide;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.SettingsFileService;
@@ -52,7 +54,8 @@ import javafx.stage.DirectoryChooser;
  * the agent's secret key and the game and voice chat addresses. A collapsed Advanced
  * section takes the owner's optional CurseForge
  * instance folder, with a Browse button and a line saying what the folder holds.
- * Saving runs {@link SetupService}, which writes {@code server.json}, the {@code .env}
+ * Saving asks about added mods ServerCraft doesn't know ({@link ModSidesDialog}), then
+ * runs {@link SetupService}, which writes {@code server.json}, the {@code .env}
  * once, and the generated compose.yaml.
  */
 public final class SetupScreen extends Screen {
@@ -443,11 +446,9 @@ public final class SetupScreen extends Screen {
         final boolean removePlayitKey = removePlayitKeyCheckBox.isSelected();
         final TunnelAddresses tunnelAddresses = new TunnelAddresses(
                 Optional.of(gameTunnelField.getText()), Optional.of(voiceTunnelField.getText()));
-        backgroundTaskRunner.runInBackground(
+        askAboutUnknownMods(instanceDirectoryText, () -> backgroundTaskRunner.runInBackground(
                 () -> setupService.saveSetup(new ServerSettings(
-                        instanceDirectoryText.isEmpty()
-                                ? Optional.empty()
-                                : Optional.of(Path.of(instanceDirectoryText)),
+                        parseInstanceDirectory(instanceDirectoryText),
                         currentSettings.memoryGigabytes(),
                         chosenWorldType,
                         currentSettings.gamePort(),
@@ -464,7 +465,48 @@ public final class SetupScreen extends Screen {
                         return;
                     }
                     onSaved.accept(saveResult.getValue());
+                }));
+    }
+
+    /**
+     * Asks about added mods ServerCraft doesn't know, remembers the answers, then goes on.
+     * Cancelling stops there, with nothing saved.
+     */
+    private void askAboutUnknownMods(final String instanceDirectoryText, final Runnable continueSaving) {
+        backgroundTaskRunner.runInBackground(
+                () -> setupService.findUnknownMods(parseInstanceDirectory(instanceDirectoryText)),
+                unknownModsResult -> {
+                    if (unknownModsResult.isFailure()) {
+                        errorReporter.reportError(unknownModsResult.getError());
+                        return;
+                    }
+                    if (unknownModsResult.getValue().isEmpty()) {
+                        continueSaving.run();
+                        return;
+                    }
+                    new ModSidesDialog(
+                            unknownModsResult.getValue(),
+                            setupService.getOwnerModSidesFile(),
+                            instanceDirectoryField.getScene().getWindow())
+                            .showAndWait()
+                            .ifPresent(chosenSides -> saveModSides(chosenSides, continueSaving));
                 });
+    }
+
+    private void saveModSides(final Map<Integer, ModSide> chosenSides, final Runnable continueSaving) {
+        backgroundTaskRunner.runInBackground(
+                () -> setupService.saveModSides(chosenSides),
+                saveResult -> {
+                    if (saveResult.isFailure()) {
+                        errorReporter.reportError(saveResult.getError());
+                        return;
+                    }
+                    continueSaving.run();
+                });
+    }
+
+    private static Optional<Path> parseInstanceDirectory(final String instanceDirectoryText) {
+        return instanceDirectoryText.isEmpty() ? Optional.empty() : Optional.of(Path.of(instanceDirectoryText));
     }
 
     private static List<String> splitLines(final String fieldText) {

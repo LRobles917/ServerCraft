@@ -68,6 +68,9 @@ Open ServerCraft and fill in:
 3. **Operators:** who may run commands in the game.
 4. **Play over the internet:** needed when friends aren't on your network. The steps are at
    the end of `JOINING.md`, under *For the host*.
+5. **Advanced: use my CurseForge instance:** leave it empty. The pack is built in. Choose
+   your CurseForge profile's folder only if you added mods the server should have too;
+   ServerCraft asks about each one it doesn't know when you save.
 
 Then choose **Save and continue**.
 
