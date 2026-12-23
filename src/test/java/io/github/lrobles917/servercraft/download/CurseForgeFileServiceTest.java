@@ -3,6 +3,7 @@ package io.github.lrobles917.servercraft.download;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -53,6 +54,28 @@ class CurseForgeFileServiceTest {
             assertEquals("test-key", requests.getFirst().apiKey());
             assertEquals("/downloads/server-files.zip", requests.get(1).path());
             assertFalse(Files.exists(zipFile.resolveSibling(zipFile.getFileName() + ".part")));
+        }
+    }
+
+    @Test
+    void theDownloadFollowsARedirectWithoutTheApiKey(@TempDir final Path cacheDirectory) throws Exception {
+        final String movedPath = "/moved/server-files.zip";
+        final AtomicReference<FakeHttpServer> serverReference = new AtomicReference<>();
+        try (FakeHttpServer server = new FakeHttpServer(request -> switch (request.path()) {
+            case "/downloads/server-files.zip" -> FakeHttpServer.Response.createRedirect(movedPath);
+            case movedPath -> new FakeHttpServer.Response(200, "application/zip", ZIP_BYTES);
+            default -> respondAsCurseForge(request, serverReference, sha1Hex(ZIP_BYTES));
+        })) {
+            serverReference.set(server);
+
+            final OperationResult<Path> zipResult = new CurseForgeFileService(server.getBaseUri(), "test-key")
+                    .ensureServerFilesZip(packWithoutKnownSha1(), cacheDirectory);
+
+            assertTrue(zipResult.isSuccess(), () -> describeFailure(zipResult));
+            assertArrayEquals(ZIP_BYTES, Files.readAllBytes(zipResult.getValue()));
+            final List<FakeHttpServer.RecordedRequest> requests = server.getRecordedRequests();
+            assertEquals(movedPath, requests.getLast().path());
+            assertNull(requests.getLast().apiKey(), "the file host must never see the key");
         }
     }
 

@@ -37,8 +37,17 @@ final class FakeHttpServer implements AutoCloseable {
      * @param statusCode the HTTP status
      * @param contentType the {@code Content-Type}
      * @param body        the bytes to send
+     * @param location    where a redirect points, or null for no {@code Location} header
      */
-    record Response(int statusCode, String contentType, byte[] body) {
+    record Response(int statusCode, String contentType, byte[] body, String location) {
+
+        Response(final int statusCode, final String contentType, final byte[] body) {
+            this(statusCode, contentType, body, null);
+        }
+
+        static Response createRedirect(final String location) {
+            return new Response(302, "text/plain", new byte[0], location);
+        }
     }
 
     /**
@@ -97,6 +106,7 @@ final class FakeHttpServer implements AutoCloseable {
                 + reasonPhrase(response.statusCode()) + "\r\n"
                 + "Content-Type: " + response.contentType() + "\r\n"
                 + "Content-Length: " + body.length + "\r\n"
+                + (response.location() == null ? "" : "Location: " + response.location() + "\r\n")
                 + "Connection: close\r\n"
                 + "\r\n";
         final OutputStream output = connection.getOutputStream();
@@ -140,6 +150,7 @@ final class FakeHttpServer implements AutoCloseable {
     private static String reasonPhrase(final int statusCode) {
         return switch (statusCode) {
             case 200 -> "OK";
+            case 302 -> "Found";
             case 403 -> "Forbidden";
             case 404 -> "Not Found";
             default -> "Status";

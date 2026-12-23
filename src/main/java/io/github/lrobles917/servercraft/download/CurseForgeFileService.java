@@ -45,7 +45,10 @@ public final class CurseForgeFileService implements Service {
 
     private final URI apiBaseUrl;
     private final String apiKey;
-    private final HttpClient httpClient;
+    /** Sends the API key, so it never follows a redirect to another host. */
+    private final HttpClient apiClient;
+    /** Sends no key. CurseForge's download addresses redirect to its file servers. */
+    private final HttpClient downloadClient;
 
     /**
      * Talks to the real CurseForge API.
@@ -63,7 +66,14 @@ public final class CurseForgeFileService implements Service {
     public CurseForgeFileService(final URI apiBaseUrl, final String apiKey) {
         this.apiBaseUrl = Objects.requireNonNull(apiBaseUrl, "apiBaseUrl");
         this.apiKey = Objects.requireNonNull(apiKey, "apiKey");
-        this.httpClient = HttpClient.newBuilder().connectTimeout(REQUEST_TIMEOUT).build();
+        this.apiClient = HttpClient.newBuilder()
+                .connectTimeout(REQUEST_TIMEOUT)
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
+        this.downloadClient = HttpClient.newBuilder()
+                .connectTimeout(REQUEST_TIMEOUT)
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build();
     }
 
     /**
@@ -123,7 +133,7 @@ public final class CurseForgeFileService implements Service {
                 .build();
         final HttpResponse<String> fileInfoResponse;
         try {
-            fileInfoResponse = httpClient.send(fileInfoRequest, HttpResponse.BodyHandlers.ofString());
+            fileInfoResponse = apiClient.send(fileInfoRequest, HttpResponse.BodyHandlers.ofString());
         } catch (final IOException connectionException) {
             return OperationResult.failure(unreachableError(connectionException));
         } catch (final InterruptedException interruptedRequest) {
@@ -218,7 +228,7 @@ public final class CurseForgeFileService implements Service {
                     .GET()
                     .build();
             final HttpResponse<Path> downloadResponse =
-                    httpClient.send(downloadRequest, HttpResponse.BodyHandlers.ofFile(partialFile));
+                    downloadClient.send(downloadRequest, HttpResponse.BodyHandlers.ofFile(partialFile));
             if (downloadResponse.statusCode() != 200) {
                 Files.deleteIfExists(partialFile);
                 return OperationResult.failure(new UserFacingError(
