@@ -15,9 +15,10 @@ app.
 
 **Status (2026-12-22): #1 (spike), #2 (launcher scaffold), #3 (pack profile +
 instance reading), #4 (settings + Compose generation), #5 (the window: setup and
-server screens), #10 (the RAM control) and #8 (friends over the internet: playit.gg
-tunnel, joining guide, start at boot) and #19 (installers) done.** The work items are
-GitHub issues #1–#11 and #19 in `LRobles917/ServerCraft` (private). The repo root is the Gradle
+server screens), #10 (the RAM control), #8 (friends over the internet: playit.gg
+tunnel, joining guide, start at boot), #19 (installers), #21 (CurseForge download
+redirect) and #23 (sorting added mods) done.** The work items are
+GitHub issues #1–#11, #19, #21 and #23 in `LRobles917/ServerCraft` (private). The repo root is the Gradle
 project: `./servercraft.sh` opens the window, or runs `--headless
 <up|down|status|logs|backup>` (backup arrives with #6); core types live in
 `io.github.lrobles917.servercraft.core`,
@@ -78,6 +79,13 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   built in (project `1503412`, pack file `10203019`, server files `10203038`, both-sides
   mods `274259:5141758` and `1023364:5766975`), so a friend with no CurseForge instance
   hosts the same server (#3).
+- **Added mods (decided in #23):** every mod added to an instance needs a side (server,
+  client, both or shaderpack), by numeric project ID. The built-in list is
+  `pack/mod-sides.json` in the resources; the owner's answers are `mod-sides.json` in the
+  config folder and win over it. Saving Setup asks about the mods in neither
+  (`ModSidesDialog`), and the pack is resolved before anything is written, so a refused or
+  cancelled save changes nothing. Always build the resolver with
+  `PackResolutionService.createForConfigDirectory`, or the owner's answers are ignored.
 - **Players:** friends over the internet, so the server is whitelisted, in online mode,
   and never publishes RCON. See #8.
 - **Reach (decided in #8): a playit.gg tunnel**, no router port forward and no firewall

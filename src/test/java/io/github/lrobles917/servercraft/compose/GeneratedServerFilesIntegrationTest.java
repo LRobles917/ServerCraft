@@ -10,6 +10,7 @@ import java.util.Optional;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.download.CurseForgeFileService;
+import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
@@ -39,7 +40,7 @@ class GeneratedServerFilesIntegrationTest {
                         : Optional.empty();
 
         final OperationResult<ResolvedPack> packResult =
-                new PackResolutionService().resolvePack(instanceDirectory);
+                new PackResolutionService(new ModClassificationService()).resolvePack(instanceDirectory);
         assertTrue(packResult.isSuccess(), () -> packResult.isFailure()
                 ? packResult.getError().toString() : "unexpected failure");
         final ResolvedPack pack = packResult.getValue();

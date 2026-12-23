@@ -16,6 +16,7 @@ import io.github.lrobles917.servercraft.compose.EnvFileService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.UserFacingError;
+import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.runtime.CommandOutput;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
@@ -49,7 +50,7 @@ class PreflightServiceTest {
                 new ContainerRuntimeService(runner, "Linux"),
                 new EnvFileService(),
                 new MemoryAllocationService(() -> meminfoText),
-                new PackResolutionService());
+                new PackResolutionService(new ModClassificationService()));
     }
 
     private static HostPaths hostPaths(final Path dataDirectory, final Path cacheDirectory) {

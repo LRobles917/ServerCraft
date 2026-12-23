@@ -2,6 +2,7 @@ package io.github.lrobles917.servercraft.screens.setup;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -17,7 +18,9 @@ import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.instance.InstanceInfo;
 import io.github.lrobles917.servercraft.instance.InstanceReaderService;
+import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.ModReference;
+import io.github.lrobles917.servercraft.pack.ModSide;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
@@ -27,11 +30,12 @@ import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.SettingsFileService;
 
 /**
- * Saves the setup screen's choices: the settings file first, then the pack as this
- * machine resolves it (unknown added mods block the save — the owner classifies them,
- * never a guess), then the {@code .env} once, then the playit.gg key (#8), then the
- * generated compose.yaml with the RAM rules applied. On success the server screen can
- * Start.
+ * Saves the setup screen's choices. The pack is resolved first, so a CurseForge
+ * instance that can't be used changes nothing. Unknown added mods block the save: the
+ * screen asks about them ({@link #findUnknownMods}, {@link #saveModSides}), never a
+ * guess. Then come the settings file, the {@code .env} once, the playit.gg key (#8), and
+ * the generated compose.yaml with the RAM rules applied. On success the server screen
+ * can Start.
  */
 public final class SetupService implements Service {
 
@@ -49,6 +53,7 @@ public final class SetupService implements Service {
     private final SettingsFileService settingsFileService;
     private final EnvFileService envFileService;
     private final ComposeWriterService composeWriterService;
+    private final ModClassificationService modClassificationService;
     private final PackResolutionService packResolutionService;
     private final MemoryAllocationService memoryService;
     private final PlayitKeyFileService playitKeyFileService;
@@ -62,7 +67,8 @@ public final class SetupService implements Service {
         this.settingsFileService = new SettingsFileService();
         this.envFileService = new EnvFileService();
         this.composeWriterService = new ComposeWriterService(addSelinuxMountLabel);
-        this.packResolutionService = new PackResolutionService();
+        this.modClassificationService = new ModClassificationService(Optional.of(getOwnerModSidesFile()));
+        this.packResolutionService = new PackResolutionService(modClassificationService);
         this.memoryService = new MemoryAllocationService();
         this.playitKeyFileService = new PlayitKeyFileService();
     }
@@ -101,11 +107,6 @@ public final class SetupService implements Service {
         Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(curseForgeApiKey, "curseForgeApiKey");
         Objects.requireNonNull(playitSecretKey, "playitSecretKey");
-        final OperationResult<Void> settingsWriteResult =
-                settingsFileService.writeSettings(appPaths.getConfigDirectory().resolve("server.json"), settings);
-        if (settingsWriteResult.isFailure()) {
-            return OperationResult.failure(settingsWriteResult.getError());
-        }
         final OperationResult<ResolvedPack> packResult =
                 packResolutionService.resolvePack(settings.instanceDirectory());
         if (packResult.isFailure()) {
@@ -118,6 +119,11 @@ public final class SetupService implements Service {
         final ResolvedPack pack = packResult.getValue();
         if (!pack.unknownMods().isEmpty()) {
             return OperationResult.failure(PackResolutionService.createUnknownModsError(pack.unknownMods()));
+        }
+        final OperationResult<Void> settingsWriteResult =
+                settingsFileService.writeSettings(appPaths.getConfigDirectory().resolve("server.json"), settings);
+        if (settingsWriteResult.isFailure()) {
+            return OperationResult.failure(settingsWriteResult.getError());
         }
         final OperationResult<Void> envWriteResult = storeApiKey(curseForgeApiKey);
         if (envWriteResult.isFailure()) {
@@ -155,6 +161,34 @@ public final class SetupService implements Service {
                         + describeInternetAccess(settings, isTunnelOn));
     }
 
+    /**
+     * Lists the added mods nobody has classified, so the screen can ask before saving.
+     *
+     * @param instanceDirectory the CurseForge instance the owner chose, or empty
+     * @return the unknown mods, empty when there is nothing to ask; or a readable error;
+     *         never throws
+     */
+    public OperationResult<List<ModReference>> findUnknownMods(final Optional<Path> instanceDirectory) {
+        return packResolutionService.resolvePack(instanceDirectory).map(ResolvedPack::unknownMods);
+    }
+
+    /**
+     * Remembers the owner's answers about added mods.
+     *
+     * @param sidesByProjectId the chosen side for each numeric project ID
+     * @return success, or a readable error; never throws
+     */
+    public OperationResult<Void> saveModSides(final Map<Integer, ModSide> sidesByProjectId) {
+        return modClassificationService.saveOwnerSides(sidesByProjectId);
+    }
+
+    /**
+     * @return the file the owner's answers about added mods are kept in
+     */
+    public Path getOwnerModSidesFile() {
+        return appPaths.getConfigDirectory().resolve(ModClassificationService.OWNER_SIDES_FILE_NAME);
+    }
+
     private static String describeInternetAccess(final ServerSettings settings, final boolean isTunnelOn) {
         if (!isTunnelOn) {
             return "";
@@ -174,9 +208,9 @@ public final class SetupService implements Service {
      * saved, so the setup screen can say what it found.
      *
      * @param instanceDirectory the folder to check
-     * @return one line naming the pack and the added mods the server gets, or a readable
-     *         error (not an instance, unreadable, or added mods nobody has classified);
-     *         never throws
+     * @return one line naming the pack, the added mods the server gets and the ones saving
+     *         will ask about, or a readable error (not an instance, or unreadable); never
+     *         throws
      */
     public OperationResult<String> checkInstanceFolder(final Path instanceDirectory) {
         Objects.requireNonNull(instanceDirectory, "instanceDirectory");
@@ -191,9 +225,6 @@ public final class SetupService implements Service {
             return OperationResult.failure(packResult.getError());
         }
         final ResolvedPack pack = packResult.getValue();
-        if (!pack.unknownMods().isEmpty()) {
-            return OperationResult.failure(PackResolutionService.createUnknownModsError(pack.unknownMods()));
-        }
         final InstanceInfo instance = instanceResult.getValue();
         final Set<Integer> serverProjectIds = pack.serverMods().stream()
                 .map(ModReference::projectId)
@@ -202,7 +233,8 @@ public final class SetupService implements Service {
                 .filter(addedMod -> serverProjectIds.contains(addedMod.projectId()))
                 .map(ModReference::displayName)
                 .toList();
-        final int clientOnlyCount = instance.addedMods().size() - addedServerModNames.size();
+        final int unknownCount = pack.unknownMods().size();
+        final int clientOnlyCount = instance.addedMods().size() - addedServerModNames.size() - unknownCount;
         final StringBuilder summary = new StringBuilder(
                 "Found " + instance.packName() + " " + instance.packVersion());
         if (instance.addedMods().isEmpty()) {
@@ -216,6 +248,12 @@ public final class SetupService implements Service {
                 summary.append(" \u00b7 ").append(clientOnlyCount)
                         .append(clientOnlyCount == 1 ? " client-only mod" : " client-only mods")
                         .append(" left out");
+            }
+            if (unknownCount > 0) {
+                summary.append(" \u00b7 saving asks you about ")
+                        .append(pack.unknownMods().stream()
+                                .map(ModReference::displayName)
+                                .collect(Collectors.joining(", ")));
             }
         }
         return OperationResult.success(summary.toString());

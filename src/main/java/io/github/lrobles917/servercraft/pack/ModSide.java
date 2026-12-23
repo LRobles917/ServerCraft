@@ -1,5 +1,6 @@
 package io.github.lrobles917.servercraft.pack;
 
+import java.util.Arrays;
 import java.util.Optional;
 
 /**
@@ -8,22 +9,31 @@ import java.util.Optional;
  */
 public enum ModSide {
 
-    BOTH,
-    CLIENT,
-    SERVER,
-    SHADERPACK;
+    BOTH("both"),
+    CLIENT("client"),
+    SERVER("server"),
+    SHADERPACK("shaderpack");
+
+    private final String fileWord;
+
+    ModSide(final String fileWord) {
+        this.fileWord = fileWord;
+    }
+
+    /**
+     * @return the word mod-sides.json uses for this side, which {@link #parse} reads back
+     */
+    public String getFileWord() {
+        return fileWord;
+    }
 
     /**
      * @param name the word used in mod-sides.json: "both", "client", "server" or "shaderpack"
      * @return the side, or empty if the word names no side
      */
     public static Optional<ModSide> parse(final String name) {
-        return switch (name) {
-            case "both" -> Optional.of(BOTH);
-            case "client" -> Optional.of(CLIENT);
-            case "server" -> Optional.of(SERVER);
-            case "shaderpack" -> Optional.of(SHADERPACK);
-            default -> Optional.empty();
-        };
+        return Arrays.stream(values())
+                .filter(side -> side.fileWord.equals(name))
+                .findFirst();
     }
 }

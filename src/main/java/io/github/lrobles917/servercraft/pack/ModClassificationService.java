@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +20,7 @@ import io.github.lrobles917.servercraft.json.JsonParser;
 import io.github.lrobles917.servercraft.json.JsonString;
 import io.github.lrobles917.servercraft.json.JsonSyntaxException;
 import io.github.lrobles917.servercraft.json.JsonValue;
+import io.github.lrobles917.servercraft.json.JsonWriter;
 
 /**
  * Sorts the mods added on top of the pack into server, client, both, or shaderpack,
@@ -27,7 +29,8 @@ import io.github.lrobles917.servercraft.json.JsonValue;
  * ServerCraft's config folder; it wins over the built-in one, mod by mod.
  *
  * <p>A mod no list mentions is never guessed: it comes back in
- * {@link ModClassification#unknownMods()} so the owner can be asked (#5's setup screen).
+ * {@link ModClassification#unknownMods()} so the owner can be asked. The setup screen
+ * asks, and {@link #saveOwnerSides} keeps the answers in the owner's file (#23).
  */
 public final class ModClassificationService implements Service {
 
@@ -35,6 +38,11 @@ public final class ModClassificationService implements Service {
      * The built-in side list, shipped with the app in this class's package.
      */
     static final String SIDES_RESOURCE_NAME = "mod-sides.json";
+
+    /**
+     * The owner's side list, in ServerCraft's config folder.
+     */
+    public static final String OWNER_SIDES_FILE_NAME = "mod-sides.json";
 
     private final Optional<Path> ownerOverrideFile;
 
@@ -60,6 +68,49 @@ public final class ModClassificationService implements Service {
     public OperationResult<ModClassification> classifyAll(final List<ModReference> mods) {
         Objects.requireNonNull(mods, "mods");
         return loadSides().flatMap(sides -> classifyWithSides(sides, mods));
+    }
+
+    /**
+     * Adds the owner's answers to their {@code mod-sides.json}, keeping what it already
+     * says about other mods.
+     *
+     * @param sidesByProjectId the chosen side for each numeric project ID
+     * @return success, or a readable error (the file is corrupt or can't be written);
+     *         never throws
+     */
+    public OperationResult<Void> saveOwnerSides(final Map<Integer, ModSide> sidesByProjectId) {
+        Objects.requireNonNull(sidesByProjectId, "sidesByProjectId");
+        if (ownerOverrideFile.isEmpty()) {
+            return OperationResult.failure(UserFacingError.fromUnexpectedThrowable(
+                    new IllegalStateException("there is no owner's mod-side list to save to")));
+        }
+        final Path ownerFile = ownerOverrideFile.get();
+        final Path temporaryFile = ownerFile.resolveSibling(ownerFile.getFileName() + ".tmp");
+        try {
+            final Map<Integer, ModSide> ownerSides = new LinkedHashMap<>();
+            if (Files.isRegularFile(ownerFile)) {
+                final OperationResult<Map<Integer, ModSide>> storedSides =
+                        parseSides(Files.readString(ownerFile), ownerFile.toString());
+                if (storedSides.isFailure()) {
+                    return OperationResult.failure(storedSides.getError());
+                }
+                ownerSides.putAll(storedSides.getValue());
+            }
+            ownerSides.putAll(sidesByProjectId);
+            final Map<String, JsonValue> members = new LinkedHashMap<>();
+            ownerSides.forEach((projectId, side) ->
+                    members.put(String.valueOf(projectId), new JsonString(side.getFileWord())));
+            Files.createDirectories(ownerFile.toAbsolutePath().getParent());
+            Files.writeString(temporaryFile, JsonWriter.write(new JsonObject(members)) + "\n");
+            Files.move(temporaryFile, ownerFile, StandardCopyOption.REPLACE_EXISTING);
+            return OperationResult.success(null);
+        } catch (final IOException | SecurityException writeException) {
+            return OperationResult.failure(new UserFacingError(
+                    "Mod choices not saved",
+                    "ServerCraft could not write " + ownerFile + ".",
+                    writeException.toString(),
+                    "Check that the folder is writable, then save again."));
+        }
     }
 
     private OperationResult<ModClassification> classifyWithSides(
@@ -100,7 +151,7 @@ public final class ModClassificationService implements Service {
             try {
                 if (Files.isRegularFile(overridePath)) {
                     final OperationResult<Map<Integer, ModSide>> overrideSides =
-                            parseSides(Files.readString(overridePath), "the owner's mod-sides override");
+                            parseSides(Files.readString(overridePath), overridePath.toString());
                     if (overrideSides.isFailure()) {
                         return overrideSides;
                     }

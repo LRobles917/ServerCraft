@@ -102,6 +102,7 @@ public final class ServerScreen extends Screen {
     private final PlayitKeyFileService playitKeyFileService = new PlayitKeyFileService();
     private final HostPaths hostPaths;
     private final MemoryControl memoryControl;
+    private final PackResolutionService packResolutionService;
     private final BootStartService bootStartService;
     private final CheckBox bootStartCheckBox;
 
@@ -152,6 +153,8 @@ public final class ServerScreen extends Screen {
                         appPaths.getConfigDirectory().resolve("server.json"), memoryService, System.getenv()),
                 backgroundTaskRunner,
                 errorReporter);
+        this.packResolutionService =
+                PackResolutionService.createForConfigDirectory(appPaths.getConfigDirectory());
         this.bootStartService = BootStartService.forCurrentSystem(appPaths.getLogDirectory(), commandRunner);
         this.bootStartCheckBox = new CheckBox(bootStartService.getPlatform().getSwitchLabel());
     }
@@ -478,7 +481,7 @@ public final class ServerScreen extends Screen {
                 return OperationResult.failure(settingsResult.getError());
             }
             final ServerSettings settings = settingsResult.getValue();
-            return new PreflightService(runtimeService, envFileService, memoryService, new PackResolutionService())
+            return new PreflightService(runtimeService, envFileService, memoryService, packResolutionService)
                     .runPreflight(settings, hostPaths)
                     .map(preflightReport -> new StartCheck(settings, preflightReport));
         }, startCheckResult -> {
@@ -535,7 +538,7 @@ public final class ServerScreen extends Screen {
                 return OperationResult.failure(keyResult.getError());
             }
             final OperationResult<ResolvedPack> packResult =
-                    new PackResolutionService().resolvePack(settings.instanceDirectory());
+                    packResolutionService.resolvePack(settings.instanceDirectory());
             if (packResult.isFailure()) {
                 return OperationResult.failure(packResult.getError());
             }
@@ -547,7 +550,7 @@ public final class ServerScreen extends Screen {
             }
             final OperationResult<MemoryAllocation> memoryResult = new StartPreparationService(
                     hostPaths, new ComposeWriterService(isLinux()), memoryService,
-                    new PackResolutionService(), System.getenv())
+                    packResolutionService, System.getenv())
                     .prepareComposeFile(settings, OptionalInt.empty());
             if (memoryResult.isFailure()) {
                 return OperationResult.failure(memoryResult.getError());

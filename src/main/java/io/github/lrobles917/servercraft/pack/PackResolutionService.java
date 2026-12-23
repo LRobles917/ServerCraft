@@ -22,6 +22,27 @@ import io.github.lrobles917.servercraft.instance.InstanceReaderService;
  */
 public final class PackResolutionService implements Service {
 
+    private final ModClassificationService modClassificationService;
+
+    /**
+     * @param modClassificationService says which side each added mod belongs on
+     */
+    public PackResolutionService(final ModClassificationService modClassificationService) {
+        this.modClassificationService =
+                Objects.requireNonNull(modClassificationService, "modClassificationService");
+    }
+
+    /**
+     * @param configDirectory ServerCraft's config folder, which may hold the owner's
+     *                        {@code mod-sides.json}
+     * @return the service the app uses, with the owner's list over the built-in one
+     */
+    public static PackResolutionService createForConfigDirectory(final Path configDirectory) {
+        Objects.requireNonNull(configDirectory, "configDirectory");
+        return new PackResolutionService(new ModClassificationService(Optional.of(
+                configDirectory.resolve(ModClassificationService.OWNER_SIDES_FILE_NAME))));
+    }
+
     /**
      * @param instanceDirectory the owner's CurseForge instance, or empty when there is
      *                           none to read
@@ -49,7 +70,7 @@ public final class PackResolutionService implements Service {
                     "Fix the instance path in the settings, or clear it to use the built-in pack profile."));
         }
         final OperationResult<ModClassification> classificationResult =
-                new ModClassificationService().classifyAll(instanceResult.getValue().addedMods());
+                modClassificationService.classifyAll(instanceResult.getValue().addedMods());
         if (classificationResult.isFailure()) {
             return OperationResult.failure(classificationResult.getError());
         }
@@ -97,10 +118,9 @@ public final class PackResolutionService implements Service {
                 .collect(Collectors.joining(", "));
         return new UserFacingError(
                 "Mods need classifying",
-                "These added mods are in no side list, so ServerCraft cannot tell"
-                        + " whether friends need them too: " + unknownNames + ".",
+                "ServerCraft doesn't know whether the server needs these mods you added: "
+                        + unknownNames + ".",
                 "",
-                "Add them to mod-sides.json in ServerCraft's config folder"
-                        + " (\"both\", \"client\", \"server\" or \"shaderpack\"), then save again.");
+                "Open Settings in ServerCraft and choose Save and continue; it asks about each one.");
     }
 }

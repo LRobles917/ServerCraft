@@ -300,6 +300,13 @@
     -fx-text-fill: -sc-problem-text;
 }
 
+.mod-sides-list,
+.mod-sides-list > .viewport {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-padding: 0;
+}
+
 /* ---- Server screen ----------------------------------------------------------- */
 
 .server-root {

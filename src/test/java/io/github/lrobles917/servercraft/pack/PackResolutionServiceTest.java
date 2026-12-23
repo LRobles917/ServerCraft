@@ -35,7 +35,7 @@ class PackResolutionServiceTest {
     @Test
     void withoutAnInstanceTheBuiltInProfileIsTheAnswer() {
         final OperationResult<ResolvedPack> packResult =
-                new PackResolutionService().resolvePack(Optional.empty());
+                new PackResolutionService(new ModClassificationService()).resolvePack(Optional.empty());
 
         assertTrue(packResult.isSuccess());
         final ResolvedPack pack = packResult.getValue();
@@ -57,7 +57,7 @@ class PackResolutionServiceTest {
         copyFixtureTo("manifest.fixture.json", "manifest.json", instanceDirectory);
 
         final OperationResult<ResolvedPack> packResult =
-                new PackResolutionService().resolvePack(Optional.of(instanceDirectory));
+                new PackResolutionService(new ModClassificationService()).resolvePack(Optional.of(instanceDirectory));
 
         assertTrue(packResult.isSuccess(), () -> packResult.isFailure()
                 ? packResult.getError().toString() : "unexpected failure");
@@ -79,7 +79,7 @@ class PackResolutionServiceTest {
     @Test
     void anUnreadableInstanceIsAReadableError(@TempDir final Path emptyDirectory) {
         final OperationResult<ResolvedPack> packResult =
-                new PackResolutionService().resolvePack(Optional.of(emptyDirectory));
+                new PackResolutionService(new ModClassificationService()).resolvePack(Optional.of(emptyDirectory));
 
         assertTrue(packResult.isFailure());
         assertEquals("CurseForge instance could not be read", packResult.getError().getErrorTitle());

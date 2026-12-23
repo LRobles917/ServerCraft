@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
@@ -90,6 +91,44 @@ class ModClassificationServiceTest {
 
         assertTrue(classificationResult.isFailure());
         assertEquals("Mod side list is corrupt", classificationResult.getError().getErrorTitle());
+    }
+
+    @Test
+    void theModsReportedFromWindowsStayOffTheServer() {
+        final ModReference enchantmentDescriptions = new ModReference(250419, 5015016, "Enchantment Descriptions");
+        final ModReference e4mc = new ModReference(849519, 9030240, "e4mc");
+        final ModReference photonShader = new ModReference(1312687, 9255112, "Photon Shader");
+
+        final ModClassification classification = new ModClassificationService()
+                .classifyAll(List.of(enchantmentDescriptions, e4mc, photonShader)).getValue();
+
+        assertEquals(List.of(enchantmentDescriptions, e4mc), classification.getModsForSide(ModSide.CLIENT));
+        assertEquals(List.of(photonShader), classification.getModsForSide(ModSide.SHADERPACK));
+        assertEquals(List.of(), classification.unknownMods());
+    }
+
+    @Test
+    void savedAnswersJoinWhatTheOwnersFileAlreadySays(@TempDir final Path configDirectory) throws IOException {
+        final Path ownerFile = configDirectory.resolve("servercraft").resolve("mod-sides.json");
+        final ModClassificationService classificationService = new ModClassificationService(Optional.of(ownerFile));
+
+        assertTrue(classificationService.saveOwnerSides(Map.of(111, ModSide.CLIENT)).isSuccess());
+        assertTrue(classificationService.saveOwnerSides(Map.of(222, ModSide.BOTH)).isSuccess());
+
+        assertEquals("{\n  \"111\": \"client\",\n  \"222\": \"both\"\n}\n", Files.readString(ownerFile));
+    }
+
+    @Test
+    void aCorruptOwnersFileIsNeverOverwritten(@TempDir final Path configDirectory) throws IOException {
+        final Path ownerFile = configDirectory.resolve("mod-sides.json");
+        Files.writeString(ownerFile, "{ not json");
+
+        final OperationResult<Void> saveResult = new ModClassificationService(Optional.of(ownerFile))
+                .saveOwnerSides(Map.of(111, ModSide.CLIENT));
+
+        assertTrue(saveResult.isFailure());
+        assertTrue(saveResult.getError().getErrorMessage().contains(ownerFile.toString()));
+        assertEquals("{ not json", Files.readString(ownerFile));
     }
 
     @Test

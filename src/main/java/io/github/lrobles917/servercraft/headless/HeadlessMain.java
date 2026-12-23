@@ -156,11 +156,13 @@ public final class HeadlessMain {
                 return 0;
             }
         }
+        final PackResolutionService packResolutionService =
+                PackResolutionService.createForConfigDirectory(appPaths.getConfigDirectory());
         final OperationResult<PreflightReport> preflightResult = new PreflightService(
                 new ContainerRuntimeService(commandRunner),
                 new EnvFileService(),
                 new MemoryAllocationService(),
-                new PackResolutionService())
+                packResolutionService)
                 .runPreflight(settings, hostPaths, memoryFlagGigabytes);
         if (preflightResult.isFailure()) {
             printError(output, preflightResult.getError());
@@ -189,7 +191,7 @@ public final class HeadlessMain {
                 hostPaths,
                 new ComposeWriterService(isLinux()),
                 new MemoryAllocationService(),
-                new PackResolutionService(),
+                packResolutionService,
                 System.getenv())
                 .prepareComposeFile(settings, memoryFlagGigabytes);
         if (memoryResult.isFailure()) {
@@ -217,7 +219,7 @@ public final class HeadlessMain {
                 ? OperationResult.failure(keyResult.getError())
                 : keyResult.flatMap(storedKey -> new CurseForgeFileService(storedKey)
                         .ensureServerFilesZip(
-                                new PackResolutionService()
+                                packResolutionService
                                         .resolvePack(settings.instanceDirectory())
                                         .getValue().profile(),
                                 hostPaths.serverCacheDirectory()));
