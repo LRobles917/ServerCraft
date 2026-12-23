@@ -89,6 +89,19 @@ class BootStartServiceTest {
     }
 
     @Test
+    void theInstalledWindowsAppStartsThroughItsConsoleLauncher() throws IOException {
+        final Path installDirectory = Files.createDirectories(homeDirectory.resolve("Programs").resolve("ServerCraft"));
+        final Path windowLauncher = Files.writeString(installDirectory.resolve("ServerCraft.exe"), "");
+        assertEquals(Optional.of(windowLauncher),
+                BootStartService.findLauncherPath(Map.of(), windowLauncher.toString()));
+
+        final Path consoleLauncher = Files.writeString(
+                installDirectory.resolve(BootStartService.WINDOWS_CONSOLE_LAUNCHER_NAME), "");
+        assertEquals(Optional.of(consoleLauncher),
+                BootStartService.findLauncherPath(Map.of(), windowLauncher.toString()));
+    }
+
+    @Test
     void turningItOnWritesTheUnitEnablesItAndTurnsLingerOn() throws IOException {
         answer("loginctl show-user luz --property=Linger --value", 0, "no\n");
 

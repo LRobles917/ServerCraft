@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ServerCraft's icon: a server drawn as an isometric block. Original artwork.
+     packaging/icon/render-icons.sh turns it into the .png, .ico and .icns files. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Block: top, left and right faces -->
+  <path d="M256 28 L460 142 L256 256 L52 142 Z" fill="#748ffc"/>
+  <path d="M52 142 L256 256 L256 484 L52 370 Z" fill="#3b5bdb"/>
+  <path d="M460 142 L256 256 L256 484 L460 370 Z" fill="#2b3f9e"/>
+  <!-- Pixels on the top face -->
+  <path d="M256 66 L324 104 L256 142 L188 104 Z" fill="#91a7ff"/>
+  <path d="M324 104 L392 142 L324 180 L256 142 Z" fill="#5c7cfa"/>
+  <path d="M188 104 L256 142 L188 180 L120 142 Z" fill="#5c7cfa"/>
+  <path d="M256 142 L324 180 L256 218 L188 180 Z" fill="#91a7ff"/>
+  <!-- Server slots on the left face, each with a status light -->
+  <path d="M82 198 L226 278.500 L226 326.500 L82 246 Z" fill="#1c2a6b"/>
+  <path d="M82 284 L226 364.500 L226 412.500 L82 332 Z" fill="#1c2a6b"/>
+  <path d="M98 219 L126 234.650 L126 258.650 L98 243 Z" fill="#69db7c"/>
+  <path d="M98 305 L126 320.650 L126 344.650 L98 329 Z" fill="#ffd43b"/>
+  <!-- Vents on the right face -->
+  <g stroke="#1c2a6b" stroke-width="16">
+    <path d="M296 292 L296 420"/>
+    <path d="M336 270 L336 398"/>
+    <path d="M376 247 L376 375"/>
+    <path d="M416 225 L416 353"/>
+  </g>
+</svg>
