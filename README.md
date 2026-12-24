@@ -6,7 +6,7 @@ A desktop app that runs a
 [Vault Hunters Third Edition Remastered](https://www.curseforge.com/minecraft/modpacks/vault-hunters-third-edition-remastered)
 Minecraft server on your own PC, so your friends can join over the internet.
 
-> This project was made in about a day using agentic AI (mostly Opus 5.6). There are bound to be bugs, and I will work to add the ability to write bug reports. This is more or less just a cheap tool so that my friends and I could play with each other over the internet. Uses docker, playit.gg, and curseforge, alongside minecraft itself.
+> I made this project in about a day using agentic AI (mostly Opus 5.6). It's a cheap tool so that my friends and I could play together over the internet. There are bound to be bugs: please report them on the [Issues page](https://github.com/LRobles917/ServerCraft/issues). It uses Docker (or Podman on Linux), playit.gg and CurseForge, alongside Minecraft itself.
 
 ## Downloads
 
