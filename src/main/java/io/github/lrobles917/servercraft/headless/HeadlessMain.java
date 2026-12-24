@@ -107,15 +107,14 @@ public final class HeadlessMain {
             final HostPaths hostPaths,
             final CommandRunner commandRunner,
             final PrintStream output) {
-        // Even without a runtime the status can answer "not configured", so fall back
-        // to a command service with an empty Compose command, which reports
-        // unreachable rather than failing.
-        final OperationResult<ContainerCommandService> commandsResult =
-                containerCommands(hostPaths, commandRunner);
-        final ContainerCommandService containerCommands = commandsResult.isSuccess()
-                ? commandsResult.getValue()
-                : new ContainerCommandService(commandRunner, List.of(),
-                        hostPaths.serverDataDirectory().resolve("compose.yaml"));
+        // Even without a running engine the status can answer "not configured", so the
+        // command service is made anyway; it reports unreachable rather than failing.
+        final OperationResult<RuntimeDetection> detectionResult =
+                new ContainerRuntimeService(commandRunner).detectRuntime();
+        final ContainerCommandService containerCommands = new ContainerCommandService(
+                commandRunner,
+                detectionResult.isSuccess() ? detectionResult.getValue().composeCommand() : List.of(),
+                hostPaths.serverDataDirectory().resolve("compose.yaml"));
         final OperationResult<ServerStatusDetail> statusResult =
                 new ServerStatusService(appPaths, containerCommands).getServerStatus();
         if (statusResult.isFailure()) {
@@ -333,7 +332,14 @@ public final class HeadlessMain {
                     "No container runtime",
                     "Neither Podman nor Docker was found on this machine.",
                     "",
-                    detection.missingHint()));
+                    detection.problemHint()));
+        }
+        if (!detection.isEngineRunning()) {
+            return OperationResult.failure(new UserFacingError(
+                    "The container engine isn't running",
+                    detection.problemMessage(),
+                    "",
+                    detection.problemHint()));
         }
         return OperationResult.success(new ContainerCommandService(
                 commandRunner,

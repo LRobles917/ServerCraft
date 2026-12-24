@@ -55,7 +55,8 @@ public final class ServerStatusService implements Service {
             return OperationResult.success(new ServerStatusDetail(
                     true, ServerRuntimeState.UNAVAILABLE, "", "",
                     "the container runtime could not be reached: "
-                            + runningResult.getError().getErrorMessage()));
+                            + runningResult.getError().getErrorMessage() + " "
+                            + runningResult.getError().getSuggestedAction()));
         }
         if (!runningResult.getValue()) {
             return OperationResult.success(new ServerStatusDetail(

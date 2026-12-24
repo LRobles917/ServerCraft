@@ -1,6 +1,7 @@
 package io.github.lrobles917.servercraft.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
@@ -79,9 +80,56 @@ class ContainerRuntimeServiceTest {
 
         assertTrue(linuxResult.isSuccess());
         assertTrue(!linuxResult.getValue().isAvailable());
-        assertTrue(linuxResult.getValue().missingHint().contains("dnf install podman"));
+        assertTrue(linuxResult.getValue().problemHint().contains("dnf install podman"));
         assertTrue(!windowsResult.getValue().isAvailable());
-        assertTrue(windowsResult.getValue().missingHint().contains("Docker Desktop"));
+        assertTrue(windowsResult.getValue().problemHint().contains("Docker Desktop"));
+    }
+
+    /** Docker's command answers {@code --version} while its engine is down (#30). */
+    private static CommandRunner runnerWithDockerClosed() {
+        return (timeout, command) -> {
+            if (command.equals(List.of("docker", "--version"))) {
+                return OperationResult.success(new CommandOutput(0, "Docker version 29.1.3"));
+            }
+            return OperationResult.success(new CommandOutput(1,
+                    "failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine"));
+        };
+    }
+
+    @Test
+    void aClosedDockerDesktopIsInstalledButNotRunning() {
+        final RuntimeDetection detection = new ContainerRuntimeService(
+                runnerWithDockerClosed(), "Windows 11").detectRuntime().getValue();
+
+        assertTrue(detection.isAvailable());
+        assertFalse(detection.isEngineRunning());
+        assertEquals(List.of("docker", "compose"), detection.composeCommand());
+        assertEquals("Docker Desktop isn't running.", detection.problemMessage());
+        assertTrue(detection.problemHint().contains("Open Docker Desktop"));
+    }
+
+    @Test
+    void aStoppedDockerServiceOnLinuxGetsTheLinuxHint() {
+        final RuntimeDetection detection = new ContainerRuntimeService(
+                runnerWithDockerClosed(), "Linux").detectRuntime().getValue();
+
+        assertFalse(detection.isEngineRunning());
+        assertEquals("Docker isn't running.", detection.problemMessage());
+        assertTrue(detection.problemHint().contains("systemctl start docker"));
+    }
+
+    @Test
+    void podmanOnLinuxHasNoEngineToAsk() {
+        final CommandRunner onlyVersionRunner = (timeout, command) ->
+                command.equals(List.of("podman", "--version"))
+                        ? OperationResult.success(new CommandOutput(0, "podman version 6.2.1"))
+                        : OperationResult.success(new CommandOutput(1, "unexpected command"));
+
+        final RuntimeDetection detection =
+                new ContainerRuntimeService(onlyVersionRunner, "Linux").detectRuntime().getValue();
+
+        assertTrue(detection.isEngineRunning());
+        assertEquals("", detection.problemMessage());
     }
 
     @Test

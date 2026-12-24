@@ -106,6 +106,25 @@ class HeadlessMainTest {
     }
 
     @Test
+    void aClosedDockerIsNotReportedAsAStoppedServer() throws IOException {
+        appPaths();
+        Files.createDirectories(configDirectory.resolve("servercraft"));
+        Files.writeString(configDirectory.resolve("servercraft/server.json"), "{}");
+        answersByCommand.put("docker --version", new CommandOutput(0, "Docker version 29.1.3"));
+        answersByCommand.put("docker inspect --format {{.State.Running}} servercraft",
+                new CommandOutput(1, "failed to connect to the docker API"));
+        final StringBuilder statusOutput = new StringBuilder();
+        final StringBuilder logsOutput = new StringBuilder();
+
+        assertEquals(0, runCapturing("status", statusOutput));
+        assertEquals(1, runCapturing("logs", logsOutput));
+
+        assertTrue(statusOutput.toString().contains("Docker is installed, but it isn't answering"),
+                statusOutput.toString());
+        assertTrue(logsOutput.toString().contains("isn't running"), logsOutput.toString());
+    }
+
+    @Test
     void downSavesTheWorld() throws IOException {
         appPaths();
         Files.createDirectories(dataDirectory.resolve("servercraft"));

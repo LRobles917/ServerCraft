@@ -79,6 +79,7 @@ public final class ServerScreen extends Screen {
 
     private static final int MAXIMUM_LOG_LINES = 2000;
     private static final Duration STATUS_REFRESH_PERIOD = Duration.seconds(10);
+    private static final String ENGINE_NOT_RUNNING_STATUS = "container engine not running";
     private static final String STATUS_RUNNING_STYLE = "status-running";
     private static final String STATUS_STARTING_STYLE = "status-starting";
     private static final String STATUS_STOPPED_STYLE = "status-stopped";
@@ -393,15 +394,22 @@ public final class ServerScreen extends Screen {
             }
             final RuntimeDetection detection = detectionResult.isSuccess()
                     ? detectionResult.getValue()
-                    : new RuntimeDetection(false, "none", "", List.of(), "");
+                    : new RuntimeDetection(false, false, "none", "", List.of(), "", "");
             composeCommand = detection.composeCommand();
-            statusLabel.setText(detection.isAvailable()
-                    ? "runtime: " + detection.runtimeName()
-                    : "no container runtime found");
-            setStatusTone(detection.isAvailable() ? STATUS_STOPPED_STYLE : STATUS_PROBLEM_STYLE);
+            if (!detection.isAvailable()) {
+                statusLabel.setText("no container runtime found");
+            } else if (!detection.isEngineRunning()) {
+                statusLabel.setText(ENGINE_NOT_RUNNING_STATUS);
+            } else {
+                statusLabel.setText("runtime: " + detection.runtimeName());
+            }
+            setStatusTone(detection.isEngineRunning() ? STATUS_STOPPED_STYLE : STATUS_PROBLEM_STYLE);
             if (detection.isAvailable()) {
+                // Keeps asking while the engine is down, so the window recovers by itself.
                 startStatusRefresh();
-                startLogTailer();
+                if (detection.isEngineRunning()) {
+                    startLogTailer();
+                }
                 memoryControl.refresh();
             }
         });
@@ -432,7 +440,7 @@ public final class ServerScreen extends Screen {
             case RUNNING -> "running";
             case STARTING -> "starting up";
             case STOPPED -> status.isConfigured() ? "stopped" : "not set up yet";
-            case UNAVAILABLE -> "container runtime not reachable";
+            case UNAVAILABLE -> ENGINE_NOT_RUNNING_STATUS;
         });
         setStatusTone(switch (status.state()) {
             case RUNNING -> STATUS_RUNNING_STYLE;
@@ -449,6 +457,7 @@ public final class ServerScreen extends Screen {
         if (status.state() == ServerRuntimeState.STOPPED) {
             whitelistAppliedForThisRun = false;
         }
+        followLogWhileEngineAnswers(status);
         lastSeenState = status.state();
         refreshTunnelState(status.state());
         final boolean serverIsActive = status.state() == ServerRuntimeState.RUNNING
@@ -462,7 +471,24 @@ public final class ServerScreen extends Screen {
         stopButton.setDisable(!status.isConfigured()
                 || status.state() == ServerRuntimeState.STOPPED
                 || status.state() == ServerRuntimeState.UNAVAILABLE);
-        restartButton.setDisable(serverIsActive || composeCommand.isEmpty());
+        restartButton.setDisable(serverIsActive || composeCommand.isEmpty()
+                || status.state() == ServerRuntimeState.UNAVAILABLE);
+    }
+
+    /**
+     * The log tail ends when the engine goes away, so it is dropped then and started
+     * again once the engine answers. The log says why once, not at every refresh. A
+     * status that arrives after the screen was hidden starts nothing.
+     */
+    private void followLogWhileEngineAnswers(final ServerStatusDetail status) {
+        if (status.state() == ServerRuntimeState.UNAVAILABLE) {
+            closeLogTailer();
+            if (lastSeenState != ServerRuntimeState.UNAVAILABLE) {
+                appendToLog("[ServerCraft] " + status.summary());
+            }
+        } else if (status.isConfigured() && logTailer == null && statusRefreshTimeline != null) {
+            startLogTailer();
+        }
     }
 
     private void startServer(final ActionEvent ignoredEvent) {

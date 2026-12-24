@@ -57,7 +57,8 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   console is removed at the next sync.
 - **Cross-platform hosting (decided 2026-12-21):** the friend who hosts is not on Linux.
   The app detects the container runtime per OS (Podman or Docker on Linux; Docker Desktop
-  with WSL2 on Windows; Docker Desktop on macOS), uses per-OS data directories (#2),
+  with WSL2 on Windows; Docker Desktop on macOS) and checks that its engine answers, since
+  `docker --version` works with Docker closed (#30), uses per-OS data directories (#2),
   ships installers per OS (#11), and works with no CurseForge instance: the pack is
   built in by numeric IDs (#3) and setup asks for the user's own API key.
 - **Runtime (confirmed 2026-12-21):** Compose, run with Podman on Linux

@@ -94,6 +94,25 @@ class PreflightServiceTest {
     }
 
     @Test
+    void aClosedDockerBlocksStartAndSaysToOpenIt(@TempDir final Path dataDirectory,
+            @TempDir final Path cacheDirectory) throws IOException {
+        writeApiKey(dataDirectory);
+        writeComposeFile(dataDirectory);
+        final CommandRunner dockerClosedRunner = (timeout, command) ->
+                command.equals(List.of("docker", "--version"))
+                        ? OperationResult.success(new CommandOutput(0, "Docker version 29.1.3"))
+                        : OperationResult.success(new CommandOutput(1, "failed to connect to the docker API"));
+
+        final PreflightReport report = preflight(dockerClosedRunner, PLENTY_OF_MEMORY)
+                .runPreflight(settingsWithPorts(45565, 45454), hostPaths(dataDirectory, cacheDirectory))
+                .getValue();
+
+        assertTrue(!report.isStartable());
+        assertEquals("Docker isn't running.", report.getBlockingIssues().getFirst().message());
+        assertTrue(report.getBlockingIssues().getFirst().hint().contains("Start it"));
+    }
+
+    @Test
     void aMissingKeyOrComposeFileBlocksStart(@TempDir final Path dataDirectory,
             @TempDir final Path cacheDirectory) throws IOException {
         writeComposeFile(dataDirectory);
