@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 
 import io.github.lrobles917.servercraft.compose.ComposeWriterService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
@@ -45,7 +46,7 @@ class StartPreparationServiceTest {
         return new StartPreparationService(
                 new HostPaths(dataDirectory, cacheDirectory),
                 new ComposeWriterService(true),
-                new MemoryAllocationService(() -> MEMINFO_11_GB_FREE),
+                new MemoryAllocationService(() -> MEMINFO_11_GB_FREE, OptionalLong::empty),
                 new PackResolutionService(new ModClassificationService()),
                 environment);
     }

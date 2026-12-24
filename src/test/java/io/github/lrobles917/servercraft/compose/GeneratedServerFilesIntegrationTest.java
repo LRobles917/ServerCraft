@@ -14,6 +14,7 @@ import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
@@ -46,7 +47,7 @@ class GeneratedServerFilesIntegrationTest {
         final ResolvedPack pack = packResult.getValue();
 
         final MemoryAllocation memory =
-                new MemoryAllocationService().suggestMemoryAllocation().getValue();
+                MemoryAllocationService.createForThisComputer(new ProcessCommandRunner()).suggestMemoryAllocation().getValue();
         final HostPaths hostPaths = new HostPaths(
                 generationDirectory, AppPathsService.forCurrentSystem().getCacheDirectory());
         final boolean linuxHost = System.getProperty("os.name", "")

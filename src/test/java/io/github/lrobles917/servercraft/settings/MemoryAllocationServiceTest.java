@@ -64,7 +64,7 @@ class MemoryAllocationServiceTest {
     @Test
     void unreadableMeminfoFallsBackTo8GBWithAReason() {
         final OperationResult<MemoryAllocation> suggestionResult =
-                new MemoryAllocationService(() -> null).suggestMemoryAllocation();
+                new MemoryAllocationService(() -> null, OptionalLong::empty).suggestMemoryAllocation();
 
         assertTrue(suggestionResult.isSuccess());
         assertEquals(8, suggestionResult.getValue().gigabytes());
@@ -74,7 +74,7 @@ class MemoryAllocationServiceTest {
 
     @Test
     void thePriorityOrderIsFlagThenEnvironmentThenSettingsThenSuggestion() {
-        final MemoryAllocationService service = new MemoryAllocationService(() -> "MemAvailable: 1 kB");
+        final MemoryAllocationService service = new MemoryAllocationService(() -> "MemAvailable: 1 kB", OptionalLong::empty);
 
         final OperationResult<MemoryAllocation> flagResult = service.resolveMemoryAllocation(
                 Optional.of(6), Map.of("SERVERCRAFT_MEMORY", "8"), OptionalInt.of(10));
@@ -101,7 +101,7 @@ class MemoryAllocationServiceTest {
 
     @Test
     void anUnparseableEnvironmentValueIsIgnoredNotTrusted() {
-        final MemoryAllocationService service = new MemoryAllocationService(() -> "MemAvailable: 11739612 kB");
+        final MemoryAllocationService service = new MemoryAllocationService(() -> "MemAvailable: 11739612 kB", OptionalLong::empty);
 
         assertEquals(6, service.resolveMemoryAllocation(
                 Optional.of(6), Map.of("SERVERCRAFT_MEMORY", "lots"), OptionalInt.empty())
@@ -122,14 +122,14 @@ class MemoryAllocationServiceTest {
     @Test
     void anAmountThatFitsAndIsComfortableRaisesNoConcern() {
         // 11.2 GB free: 8 GB + the container's 2 GB fits.
-        final MemoryAllocationService service = new MemoryAllocationService(() -> "MemAvailable: 11739612 kB");
+        final MemoryAllocationService service = new MemoryAllocationService(() -> "MemAvailable: 11739612 kB", OptionalLong::empty);
 
         assertEquals(List.of(), service.findMemoryConcerns(8));
     }
 
     @Test
     void anAmountLargerThanFreeRaisesAConcern() {
-        final MemoryAllocationService service = new MemoryAllocationService(() -> "MemAvailable: 11739612 kB");
+        final MemoryAllocationService service = new MemoryAllocationService(() -> "MemAvailable: 11739612 kB", OptionalLong::empty);
 
         final List<MemoryConcern> concerns = service.findMemoryConcerns(10);
 
@@ -139,7 +139,7 @@ class MemoryAllocationServiceTest {
 
     @Test
     void anAmountBelowSixGigabytesRaisesAConcern() {
-        final List<MemoryConcern> concerns = new MemoryAllocationService(() -> "MemAvailable: 31000000 kB")
+        final List<MemoryConcern> concerns = new MemoryAllocationService(() -> "MemAvailable: 31000000 kB", OptionalLong::empty)
                 .findMemoryConcerns(5);
 
         assertEquals(1, concerns.size());
@@ -148,6 +148,55 @@ class MemoryAllocationServiceTest {
 
     @Test
     void unreadableFreeMemoryRaisesNoFitConcern() {
-        assertEquals(List.of(), new MemoryAllocationService(() -> null).findMemoryConcerns(12));
+        assertEquals(List.of(), new MemoryAllocationService(() -> null, OptionalLong::empty).findMemoryConcerns(12));
+    }
+
+    /** What Docker Desktop reports on a 16 GB Windows PC: half of it, minus the kernel's part. */
+    private static final long SIXTEEN_GB_PC_ENGINE_BYTES = 8_254_390_272L;
+
+    private static MemoryAllocationService serviceWithEngineMemory(final long engineMemoryBytes) {
+        return new MemoryAllocationService(() -> null, () -> OptionalLong.of(engineMemoryBytes));
+    }
+
+    @Test
+    void withoutMeminfoTheSuggestionFitsTheEngine() {
+        final MemoryAllocation suggestion =
+                serviceWithEngineMemory(SIXTEEN_GB_PC_ENGINE_BYTES).suggestMemoryAllocation().getValue();
+
+        assertEquals(6, suggestion.gigabytes());
+        assertEquals("suggested from the 7.7 GB Docker or Podman has", suggestion.reason());
+        assertEquals(MemorySource.SUGGESTED, suggestion.source());
+    }
+
+    @Test
+    void theEngineSuggestionIsClampedToo() {
+        final long bytesPerGibibyte = 1024L * 1024L * 1024L;
+
+        assertEquals(4, MemoryAllocationService.suggestFromEngineMemoryBytes(3 * bytesPerGibibyte).gigabytes());
+        assertEquals(12, MemoryAllocationService.suggestFromEngineMemoryBytes(31 * bytesPerGibibyte).gigabytes());
+    }
+
+    @Test
+    void anAmountTheEngineCannotHoldRaisesAConcernButTheSuggestedOneDoesNot() {
+        final MemoryAllocationService service = serviceWithEngineMemory(SIXTEEN_GB_PC_ENGINE_BYTES);
+
+        final List<MemoryConcern> concerns = service.findMemoryConcerns(8);
+
+        assertEquals(1, concerns.size());
+        assertEquals("8 GB of RAM may not fit: Docker or Podman only has 7.7 GB in total.",
+                concerns.getFirst().message());
+        assertEquals(List.of(), service.findMemoryConcerns(6));
+    }
+
+    @Test
+    void theEngineIsNotAskedWhenMeminfoCanBeRead() {
+        final MemoryAllocationService service = new MemoryAllocationService(
+                () -> "MemAvailable: 11739612 kB",
+                () -> {
+                    throw new AssertionError("the engine must not be asked");
+                });
+
+        assertEquals(8, service.suggestMemoryAllocation().getValue().gigabytes());
+        assertEquals(List.of(), service.findMemoryConcerns(8));
     }
 }

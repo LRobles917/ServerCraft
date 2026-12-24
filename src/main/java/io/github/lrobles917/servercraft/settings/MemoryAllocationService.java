@@ -16,6 +16,9 @@ import java.util.regex.Pattern;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
+import io.github.lrobles917.servercraft.runtime.CommandRunner;
+import io.github.lrobles917.servercraft.runtime.ContainerEngineMemoryService;
+import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
 
 /**
  * The RAM rules from #10: suggest the heap from free memory, and resolve the effective
@@ -26,8 +29,12 @@ import io.github.lrobles917.servercraft.core.Service;
  * <p>The suggestion reads {@code MemAvailable} from {@code /proc/meminfo} (not
  * {@code MemFree}: Linux counts reclaimable cache as available), subtracts 3 GB of
  * headroom for the desktop and the JVM's own ~1.1 GiB beyond the heap (measured in #1),
- * rounds down, and clamps to 4–12 GB. Where free memory can't be read — anything but
- * Linux — it falls back to 8 GB and says so.
+ * rounds down, and clamps to 4–12 GB.
+ *
+ * <p>Windows and macOS have no {@code /proc/meminfo}. There the container engine runs in
+ * a virtual machine with its own share of the PC's memory, so the suggestion and the "may
+ * not fit" warning use that share instead (#31). When the engine doesn't answer either,
+ * it falls back to 8 GB and says so.
  */
 public final class MemoryAllocationService implements Service {
 
@@ -67,24 +74,45 @@ public final class MemoryAllocationService implements Service {
      */
     public static final int CONTAINER_OVERHEAD_GIGABYTES = 2;
 
+    /**
+     * What the engine's virtual machine needs besides the heap: the JVM's own ~1.1 GiB,
+     * and the engine itself. A 16 GB PC gives Docker Desktop about 7.7 GB, which fits 6.
+     */
+    static final double ENGINE_HEADROOM_GIGABYTES = 1.5;
+
+    private static final double BYTES_PER_GIGABYTE = 1024.0 * 1024.0 * 1024.0;
+
     private static final Pattern MEM_AVAILABLE_LINE =
             Pattern.compile("MemAvailable:\\s+(\\d+)\\s+kB");
 
     private final Supplier<String> meminfoTextSupplier;
+    private final Supplier<OptionalLong> engineMemoryBytesSupplier;
 
     /**
-     * Reads the real {@code /proc/meminfo}.
+     * @param meminfoTextSupplier       supplies the text of {@code /proc/meminfo}, or null
+     *                                  when it cannot be read
+     * @param engineMemoryBytesSupplier supplies the container engine's total memory, or
+     *                                  empty when it doesn't answer; only asked when there
+     *                                  is no {@code /proc/meminfo}
      */
-    public MemoryAllocationService() {
-        this(MemoryAllocationService::readProcMeminfo);
+    public MemoryAllocationService(
+            final Supplier<String> meminfoTextSupplier,
+            final Supplier<OptionalLong> engineMemoryBytesSupplier) {
+        this.meminfoTextSupplier = Objects.requireNonNull(meminfoTextSupplier, "meminfoTextSupplier");
+        this.engineMemoryBytesSupplier =
+                Objects.requireNonNull(engineMemoryBytesSupplier, "engineMemoryBytesSupplier");
     }
 
     /**
-     * @param meminfoTextSupplier supplies the text of {@code /proc/meminfo}, or null
-     *                            when it cannot be read; injected for tests
+     * @param commandRunner asks the container engine for its memory where
+     *                      {@code /proc/meminfo} doesn't exist
+     * @return the rules for the computer ServerCraft runs on
      */
-    public MemoryAllocationService(final Supplier<String> meminfoTextSupplier) {
-        this.meminfoTextSupplier = Objects.requireNonNull(meminfoTextSupplier, "meminfoTextSupplier");
+    public static MemoryAllocationService createForThisComputer(final CommandRunner commandRunner) {
+        return new MemoryAllocationService(
+                MemoryAllocationService::readProcMeminfo,
+                new ContainerEngineMemoryService(commandRunner, new ContainerRuntimeService(commandRunner))
+                        ::readTotalMemoryBytes);
     }
 
     /**
@@ -94,6 +122,10 @@ public final class MemoryAllocationService implements Service {
         final String meminfoText = meminfoTextSupplier.get();
         final OptionalLong memAvailableKiB = parseMemAvailableKiB(meminfoText);
         if (memAvailableKiB.isEmpty()) {
+            final OptionalLong engineMemoryBytes = engineMemoryBytesSupplier.get();
+            if (engineMemoryBytes.isPresent()) {
+                return OperationResult.success(suggestFromEngineMemoryBytes(engineMemoryBytes.getAsLong()));
+            }
             return OperationResult.success(new MemoryAllocation(
                     FALLBACK_GIGABYTES,
                     "couldn't read free memory, so the default of " + FALLBACK_GIGABYTES + " GB is used",
@@ -146,7 +178,7 @@ public final class MemoryAllocationService implements Service {
      * window (live, under the RAM control) and Start's preflight use this.
      *
      * @param gigabytes the heap size to check
-     * @return the concerns, empty when the amount is fine; free RAM that can't be read
+     * @return the concerns, empty when the amount is fine; memory that can't be read
      *         raises no "may not fit" concern
      */
     public List<MemoryConcern> findMemoryConcerns(final int gigabytes) {
@@ -158,6 +190,16 @@ public final class MemoryAllocationService implements Service {
                 concerns.add(new MemoryConcern(
                         gigabytes + " GB of RAM may not fit: only about " + freeGigabytes + " GB is free.",
                         "Close the game client, lower the memory in the server screen, or continue anyway."));
+            }
+        } else {
+            final OptionalLong engineMemoryBytes = engineMemoryBytesSupplier.get();
+            if (engineMemoryBytes.isPresent()
+                    && gigabytes > getLargestHeapThatFitsEngine(engineMemoryBytes.getAsLong())) {
+                concerns.add(new MemoryConcern(
+                        "%d GB of RAM may not fit: Docker or Podman only has %.1f GB in total.".formatted(
+                                gigabytes, engineMemoryBytes.getAsLong() / BYTES_PER_GIGABYTE),
+                        "Lower the memory in the server screen, or give Docker more"
+                                + " (the hosting guide says how)."));
             }
         }
         if (gigabytes < COMFORTABLE_MINIMUM_GIGABYTES) {
@@ -211,6 +253,22 @@ public final class MemoryAllocationService implements Service {
                 suggested,
                 "suggested from %.1f GB free".formatted(availableGigabytes),
                 MemorySource.SUGGESTED);
+    }
+
+    /**
+     * @param engineMemoryBytes the container engine's total memory
+     * @return the clamped suggestion and its reason
+     */
+    static MemoryAllocation suggestFromEngineMemoryBytes(final long engineMemoryBytes) {
+        return new MemoryAllocation(
+                Math.clamp(getLargestHeapThatFitsEngine(engineMemoryBytes), MINIMUM_GIGABYTES, MAXIMUM_GIGABYTES),
+                "suggested from the %.1f GB Docker or Podman has".formatted(
+                        engineMemoryBytes / BYTES_PER_GIGABYTE),
+                MemorySource.SUGGESTED);
+    }
+
+    private static int getLargestHeapThatFitsEngine(final long engineMemoryBytes) {
+        return (int) Math.floor(engineMemoryBytes / BYTES_PER_GIGABYTE - ENGINE_HEADROOM_GIGABYTES);
     }
 
     /**

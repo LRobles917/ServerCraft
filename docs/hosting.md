@@ -77,7 +77,17 @@ Then choose **Save and continue**.
 ## 4. Start the server
 
 Check the RAM amount, then press **Start**. **On Windows with 16 GB of RAM, choose 6 GB or
-less**, because Docker Desktop only gets half of your PC's memory by default.
+less**, because Docker Desktop only gets half of your PC's memory by default. ServerCraft
+suggests an amount that fits and warns about one that doesn't, once Docker is running.
+
+To give Docker more on a PC with more than 16 GB, create the file `%UserProfile%\.wslconfig`
+with the lines below, quit Docker Desktop, run `wsl --shutdown`, then open Docker again.
+12 GB is an example for a PC with 24 GB or more.
+
+```
+[wsl2]
+memory=12GB
+```
 
 The first start downloads about 300 MB plus the server itself, so give it several minutes.
 Press **Stop** before you shut the computer down, so the world is saved.

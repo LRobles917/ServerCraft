@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 
 import io.github.lrobles917.servercraft.compose.EnvFileService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
@@ -49,7 +50,7 @@ class PreflightServiceTest {
         return new PreflightService(
                 new ContainerRuntimeService(runner, "Linux"),
                 new EnvFileService(),
-                new MemoryAllocationService(() -> meminfoText),
+                new MemoryAllocationService(() -> meminfoText, OptionalLong::empty),
                 new PackResolutionService(new ModClassificationService()));
     }
 
