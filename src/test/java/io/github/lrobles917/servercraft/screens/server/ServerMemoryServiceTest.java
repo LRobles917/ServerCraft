@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
+import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.MemorySource;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
@@ -31,7 +32,9 @@ class ServerMemoryServiceTest {
     private static ServerMemoryService serviceAt(
             final Path settingsFile, final String meminfoText, final Map<String, String> environment) {
         assertTrue(new SettingsFileService().writeSettings(settingsFile, ServerSettings.defaultSettings()).isSuccess());
-        return new ServerMemoryService(settingsFile, new MemoryAllocationService(() -> meminfoText, OptionalLong::empty), environment);
+        return new ServerMemoryService(
+                settingsFile, new MemoryAllocationService(() -> meminfoText, OptionalLong::empty),
+                BuiltInPackSource.getPackDefinition().memoryGuidance(), environment);
     }
 
     @Test

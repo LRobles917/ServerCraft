@@ -72,7 +72,7 @@ class VoiceChatAddressServiceTest {
         final Path configFile = writeConfig(dataDirectory, MOD_WRITTEN_CONFIG);
 
         final OperationResult<String> applyResult = serviceAt(dataDirectory, PLAYIT_LIKE_RESOLVER, NO_COMMANDS, "podman")
-                .applyVoiceTunnelAddress(Optional.of(VOICE_TUNNEL));
+                .applyVoiceTunnelAddress(true, Optional.of(VOICE_TUNNEL));
 
         assertTrue(applyResult.isSuccess(), () -> applyResult.getError().toString());
         assertEquals("Voice chat goes through edu-imported.tun.ply.gg:49253 (147.185.221.218:49253).",
@@ -86,7 +86,7 @@ class VoiceChatAddressServiceTest {
         final Path configFile = writeConfig(dataDirectory, "port=24454\nbind_address=\n");
 
         assertTrue(serviceAt(dataDirectory, PLAYIT_LIKE_RESOLVER, NO_COMMANDS, "podman")
-                .applyVoiceTunnelAddress(Optional.of(VOICE_TUNNEL)).isSuccess());
+                .applyVoiceTunnelAddress(true, Optional.of(VOICE_TUNNEL)).isSuccess());
 
         assertEquals("port=24454\nbind_address=\nvoice_host=147.185.221.218:49253\n", Files.readString(configFile));
     }
@@ -94,7 +94,7 @@ class VoiceChatAddressServiceTest {
     @Test
     void beforeTheFirstStartTheConfigIsCreated(@TempDir final Path dataDirectory) throws IOException {
         assertTrue(serviceAt(dataDirectory, PLAYIT_LIKE_RESOLVER, NO_COMMANDS, "podman")
-                .applyVoiceTunnelAddress(Optional.of(VOICE_TUNNEL)).isSuccess());
+                .applyVoiceTunnelAddress(true, Optional.of(VOICE_TUNNEL)).isSuccess());
 
         assertEquals(Optional.of("147.185.221.218:49253"),
                 VoiceChatAddressService.findVoiceHost(Files.readString(configFileIn(dataDirectory))));
@@ -108,7 +108,7 @@ class VoiceChatAddressServiceTest {
         };
 
         assertTrue(serviceAt(dataDirectory, failingResolver, NO_COMMANDS, "podman")
-                .applyVoiceTunnelAddress(Optional.of("147.185.221.218:49253")).isSuccess());
+                .applyVoiceTunnelAddress(true, Optional.of("147.185.221.218:49253")).isSuccess());
 
         assertTrue(Files.readString(configFile).contains("voice_host=147.185.221.218:49253\n"));
     }
@@ -121,7 +121,7 @@ class VoiceChatAddressServiceTest {
         Files.setPosixFilePermissions(configFile, PosixFilePermissions.fromString("r--r--r--"));
 
         final OperationResult<String> applyResult = serviceAt(dataDirectory, PLAYIT_LIKE_RESOLVER, NO_COMMANDS, "")
-                .applyVoiceTunnelAddress(Optional.of(VOICE_TUNNEL));
+                .applyVoiceTunnelAddress(true, Optional.of(VOICE_TUNNEL));
 
         assertTrue(applyResult.isSuccess(), () -> applyResult.getError().toString());
     }
@@ -132,7 +132,7 @@ class VoiceChatAddressServiceTest {
                 MOD_WRITTEN_CONFIG.replace("voice_host=\n", "voice_host=147.185.221.218:49253\n"));
 
         final OperationResult<String> applyResult = serviceAt(dataDirectory, PLAYIT_LIKE_RESOLVER, NO_COMMANDS, "podman")
-                .applyVoiceTunnelAddress(Optional.empty());
+                .applyVoiceTunnelAddress(true, Optional.empty());
 
         assertTrue(applyResult.isSuccess());
         assertEquals(MOD_WRITTEN_CONFIG, Files.readString(configFile));
@@ -141,7 +141,7 @@ class VoiceChatAddressServiceTest {
     @Test
     void withoutAVoiceTunnelOrAConfigNothingHappens(@TempDir final Path dataDirectory) {
         final OperationResult<String> applyResult = serviceAt(dataDirectory, PLAYIT_LIKE_RESOLVER, NO_COMMANDS, "podman")
-                .applyVoiceTunnelAddress(Optional.empty());
+                .applyVoiceTunnelAddress(true, Optional.empty());
 
         assertTrue(applyResult.isSuccess());
         assertEquals("", applyResult.getValue());
@@ -157,7 +157,7 @@ class VoiceChatAddressServiceTest {
         };
 
         final OperationResult<String> applyResult = serviceAt(dataDirectory, offlineResolver, NO_COMMANDS, "podman")
-                .applyVoiceTunnelAddress(Optional.of(VOICE_TUNNEL));
+                .applyVoiceTunnelAddress(true, Optional.of(VOICE_TUNNEL));
 
         assertTrue(applyResult.isFailure());
         assertEquals("Voice chat address not updated", applyResult.getError().getErrorTitle());
@@ -170,7 +170,7 @@ class VoiceChatAddressServiceTest {
         final HostNameResolver ipv6OnlyResolver = hostName -> List.of(InetAddress.getByName("2602:fbaf:800::da"));
 
         final OperationResult<String> applyResult = serviceAt(dataDirectory, ipv6OnlyResolver, NO_COMMANDS, "podman")
-                .applyVoiceTunnelAddress(Optional.of(VOICE_TUNNEL));
+                .applyVoiceTunnelAddress(true, Optional.of(VOICE_TUNNEL));
 
         assertTrue(applyResult.isFailure());
         assertTrue(applyResult.getError().getErrorTitle().contains("not updated"));
@@ -195,7 +195,7 @@ class VoiceChatAddressServiceTest {
         };
 
         final OperationResult<String> applyResult = serviceAt(dataDirectory, PLAYIT_LIKE_RESOLVER, unshareRunner, "podman")
-                .applyVoiceTunnelAddress(Optional.of(VOICE_TUNNEL));
+                .applyVoiceTunnelAddress(true, Optional.of(VOICE_TUNNEL));
 
         assertTrue(applyResult.isSuccess(), () -> applyResult.getError().toString());
         assertEquals(1, commandsRun.size());
@@ -211,9 +211,23 @@ class VoiceChatAddressServiceTest {
         Files.setPosixFilePermissions(configFile, PosixFilePermissions.fromString("r--r--r--"));
 
         final OperationResult<String> applyResult = serviceAt(dataDirectory, PLAYIT_LIKE_RESOLVER, NO_COMMANDS, "docker")
-                .applyVoiceTunnelAddress(Optional.of(VOICE_TUNNEL));
+                .applyVoiceTunnelAddress(true, Optional.of(VOICE_TUNNEL));
 
         assertTrue(applyResult.isFailure());
         assertEquals("Voice chat address not set", applyResult.getError().getErrorTitle());
+    }
+
+    @Test
+    void aPackWithoutVoiceChatGetsNoVoiceConfig(@TempDir final Path dataDirectory) {
+        final HostNameResolver noLookups = hostName -> {
+            throw new AssertionError("no lookup expected, got " + hostName);
+        };
+
+        final OperationResult<String> applyResult = serviceAt(dataDirectory, noLookups, NO_COMMANDS, "podman")
+                .applyVoiceTunnelAddress(false, Optional.of(VOICE_TUNNEL));
+
+        assertTrue(applyResult.isSuccess());
+        assertEquals("", applyResult.getValue());
+        assertFalse(Files.exists(configFileIn(dataDirectory)));
     }
 }

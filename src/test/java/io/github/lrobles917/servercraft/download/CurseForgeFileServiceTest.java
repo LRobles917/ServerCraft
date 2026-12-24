@@ -15,10 +15,13 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
-import io.github.lrobles917.servercraft.pack.PackProfile;
+import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
+import io.github.lrobles917.servercraft.pack.PackDefinition;
+import io.github.lrobles917.servercraft.pack.ServerFiles;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -80,7 +83,7 @@ class CurseForgeFileServiceTest {
     }
 
     @Test
-    void aCachedZipWithTheProfilesSha1IsNotRefetched(@TempDir final Path cacheDirectory)
+    void aCachedZipWithThePacksSha1IsNotRefetched(@TempDir final Path cacheDirectory)
             throws Exception {
         final Path zipFile = cacheDirectory.resolve("downloads/10203038/server-files.zip");
         Files.createDirectories(zipFile.getParent());
@@ -176,14 +179,20 @@ class CurseForgeFileServiceTest {
                 "not found".getBytes(StandardCharsets.UTF_8));
     }
 
-    private static PackProfile packWithoutKnownSha1() {
-        return new PackProfile(1503412, 10203019, 10203038, Optional.empty(),
-                "Vault Hunters Third Edition Remastered", "4.0.3", "1.18.2", "40.3.11", List.of());
+    private static PackDefinition packWithoutKnownSha1() {
+        return packWithServerFiles(ServerFiles.createFromFileId(10203038));
     }
 
-    private static PackProfile packWithKnownSha1(final String sha1) {
-        return new PackProfile(1503412, 10203019, 10203038, Optional.of(sha1),
-                "Vault Hunters Third Edition Remastered", "4.0.3", "1.18.2", "40.3.11", List.of());
+    private static PackDefinition packWithKnownSha1(final String sha1) {
+        return packWithServerFiles(new ServerFiles(10203038, Optional.of(sha1), OptionalLong.empty()));
+    }
+
+    private static PackDefinition packWithServerFiles(final ServerFiles serverFiles) {
+        final PackDefinition pack = BuiltInPackSource.getPackDefinition();
+        return new PackDefinition(
+                pack.packProjectId(), pack.packFileId(), serverFiles, pack.packName(), pack.packVersion(),
+                pack.minecraftVersion(), pack.modLoader(), pack.modLoaderVersion(), pack.javaVersion(),
+                pack.bothSidesMods(), pack.ownWorldTypes(), pack.memoryGuidance(), pack.hasVoiceChat());
     }
 
     private static String sha1Hex(final byte[] bytes) {

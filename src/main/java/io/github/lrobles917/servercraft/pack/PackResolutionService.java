@@ -14,11 +14,12 @@ import io.github.lrobles917.servercraft.instance.InstanceInfo;
 import io.github.lrobles917.servercraft.instance.InstanceReaderService;
 
 /**
- * Turns the built-in pack profile plus the optional instance path from the settings into
+ * Turns the built-in pack plus the optional instance path from the settings into
  * the pack one machine's server runs. With no instance (a friend's machine) the
- * built-in profile is the answer as-is. With an instance, its IDs and versions win —
+ * built-in pack is the answer as-is. With an instance, its IDs and versions win —
  * they describe what is actually installed — and its added mods classified as
- * "both" or "server" join the server's install list, without duplicates.
+ * "both" or "server" join the server's install list, without duplicates. Everything else
+ * (loader, Java, world types, RAM) stays the built-in pack's until #41 reads any instance.
  */
 public final class PackResolutionService implements Service {
 
@@ -51,14 +52,14 @@ public final class PackResolutionService implements Service {
      */
     public OperationResult<ResolvedPack> resolvePack(final Optional<Path> instanceDirectory) {
         Objects.requireNonNull(instanceDirectory, "instanceDirectory");
-        final OperationResult<PackProfile> builtInResult = new BuiltInPackProfileService().getPackProfile();
+        final OperationResult<PackDefinition> builtInResult = new BuiltInPackSource().loadPackDefinition();
         if (builtInResult.isFailure()) {
             return OperationResult.failure(builtInResult.getError());
         }
-        final PackProfile builtInProfile = builtInResult.getValue();
+        final PackDefinition builtInPack = builtInResult.getValue();
         if (instanceDirectory.isEmpty()) {
             return OperationResult.success(new ResolvedPack(
-                    builtInProfile, builtInProfile.bothSidesMods(), List.of()));
+                    builtInPack, builtInPack.bothSidesMods(), List.of()));
         }
         final OperationResult<InstanceInfo> instanceResult =
                 new InstanceReaderService(instanceDirectory.get()).readInstance();
@@ -67,7 +68,7 @@ public final class PackResolutionService implements Service {
                     "CurseForge instance could not be read",
                     instanceResult.getError().getErrorMessage(),
                     instanceResult.getError().getTechnicalDetail(),
-                    "Fix the instance path in the settings, or clear it to use the built-in pack profile."));
+                    "Fix the instance path in the settings, or clear it to use the built-in pack."));
         }
         final OperationResult<ModClassification> classificationResult =
                 modClassificationService.classifyAll(instanceResult.getValue().addedMods());
@@ -77,25 +78,29 @@ public final class PackResolutionService implements Service {
         final InstanceInfo instance = instanceResult.getValue();
         final ModClassification classification = classificationResult.getValue();
 
-        final List<ModReference> serverMods = new ArrayList<>(builtInProfile.bothSidesMods());
+        final List<ModReference> serverMods = new ArrayList<>(builtInPack.bothSidesMods());
         appendWithoutDuplicates(serverMods, classification.getModsForSide(ModSide.BOTH));
         appendWithoutDuplicates(serverMods, classification.getModsForSide(ModSide.SERVER));
 
-        final Optional<String> serverFilesSha1 =
-                instance.serverFilesFileId() == builtInProfile.serverFilesFileId()
-                        ? builtInProfile.serverFilesSha1()
-                        : Optional.empty();
-        final PackProfile resolvedProfile = new PackProfile(
+        final ServerFiles serverFiles =
+                instance.serverFilesFileId() == builtInPack.serverFiles().fileId()
+                        ? builtInPack.serverFiles()
+                        : ServerFiles.createFromFileId(instance.serverFilesFileId());
+        final PackDefinition resolvedDefinition = new PackDefinition(
                 instance.packProjectId(),
                 instance.packFileId(),
-                instance.serverFilesFileId(),
-                serverFilesSha1,
+                serverFiles,
                 instance.packName(),
                 instance.packVersion(),
                 instance.minecraftVersion(),
+                builtInPack.modLoader(),
                 instance.forgeVersion(),
-                builtInProfile.bothSidesMods());
-        return OperationResult.success(new ResolvedPack(resolvedProfile, serverMods,
+                builtInPack.javaVersion(),
+                builtInPack.bothSidesMods(),
+                builtInPack.ownWorldTypes(),
+                builtInPack.memoryGuidance(),
+                builtInPack.hasVoiceChat());
+        return OperationResult.success(new ResolvedPack(resolvedDefinition, serverMods,
                 classificationResult.getValue().unknownMods()));
     }
 

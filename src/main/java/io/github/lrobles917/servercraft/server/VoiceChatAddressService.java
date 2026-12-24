@@ -29,7 +29,8 @@ import io.github.lrobles917.servercraft.settings.HostAndPort;
  * not the server's. The tunnel's name is looked up to its <b>IPv4</b> address each time:
  * that is playit.gg's own advice, it follows playit if the address ever changes, and it
  * avoids Linux clients failing on the name's IPv6 address. With no voice tunnel set, the
- * value is cleared so players on this network connect directly.
+ * value is cleared so players on this network connect directly. A pack without Simple
+ * Voice Chat is left alone.
  *
  * <p>Under rootless Podman the config file belongs to the container's user, so when a
  * direct write is refused the file is written through {@code podman unshare cp}, which
@@ -75,13 +76,19 @@ public final class VoiceChatAddressService implements Service {
     }
 
     /**
+     * @param packHasVoiceChat   true when the server's pack includes Simple Voice Chat;
+     *                           otherwise nothing is written
      * @param voiceTunnelAddress the voice tunnel's address with its port, or empty when
      *                           there is none
      * @return a line for the log saying what voice chat will use (blank when there is
      *         nothing to say), or a readable error; never throws
      */
-    public OperationResult<String> applyVoiceTunnelAddress(final Optional<String> voiceTunnelAddress) {
+    public OperationResult<String> applyVoiceTunnelAddress(
+            final boolean packHasVoiceChat, final Optional<String> voiceTunnelAddress) {
         Objects.requireNonNull(voiceTunnelAddress, "voiceTunnelAddress");
+        if (!packHasVoiceChat) {
+            return OperationResult.success("");
+        }
         final OperationResult<String> currentContentResult = readCurrentConfig();
         if (currentContentResult.isFailure()) {
             return currentContentResult;

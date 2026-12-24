@@ -71,7 +71,7 @@ public final class StartPreparationService implements Service {
             return OperationResult.failure(PackResolutionService.createUnknownModsError(pack.unknownMods()));
         }
         final OperationResult<MemoryAllocation> memoryResult = memoryService.resolveMemoryAllocation(
-                settings.memoryGigabytes(), environment, memoryFlagGigabytes);
+                settings.memoryGigabytes(), environment, memoryFlagGigabytes, pack.definition().memoryGuidance());
         if (memoryResult.isFailure()) {
             return memoryResult;
         }

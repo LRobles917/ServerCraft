@@ -55,6 +55,29 @@ class SettingsFileServiceTest {
     }
 
     @Test
+    void everyWorldTypeAndATypedIdReadBackTheSame(@TempDir final Path configDirectory) {
+        final Path settingsFile = configDirectory.resolve("server.json");
+        final SettingsFileService fileService = new SettingsFileService();
+        for (final WorldType worldType : List.of(
+                WorldType.SKY_VAULTS, WorldType.NORMAL, WorldType.FLAT, WorldType.LARGE_BIOMES,
+                WorldType.AMPLIFIED, WorldType.parse("some_mod:some_type").orElseThrow())) {
+            final ServerSettings settings = new ServerSettings(
+                    Optional.empty(), Optional.empty(), worldType, 25565, 24454, "Our server",
+                    List.of(), List.of(), "normal", 10);
+
+            assertTrue(fileService.writeSettings(settingsFile, settings).isSuccess());
+            assertEquals(settings, fileService.readSettings(settingsFile).getValue());
+        }
+    }
+
+    @Test
+    void theDefaultNameInTheServerListFollowsThePack() {
+        assertEquals("A Vault Hunters Third Edition Remastered server",
+                ServerSettings.createDefaultMotd("Vault Hunters Third Edition Remastered"));
+        assertEquals("An Ambient Odyssey server", ServerSettings.createDefaultMotd("Ambient Odyssey"));
+    }
+
+    @Test
     void theWrittenFileIsReadableAndDeterministic(@TempDir final Path configDirectory) throws IOException {
         final Path settingsFile = configDirectory.resolve("server.json");
         final SettingsFileService fileService = new SettingsFileService();
@@ -157,7 +180,7 @@ class SettingsFileServiceTest {
         final Path settingsFile = configDirectory.resolve("server.json");
         Files.writeString(settingsFile, """
                 {
-                  "worldType": "flat",
+                  "worldType": "Upside Down",
                   "gamePort": 25565,
                   "voicePort": 24454,
                   "motd": "x",

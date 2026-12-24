@@ -27,7 +27,7 @@ import io.github.lrobles917.servercraft.pack.ModReference;
 /**
  * Reads the owner's CurseForge instance — the optional, owner-only way to pick up mods
  * added on top of the pack. A friend's machine has no instance and needs none: the
- * built-in pack profile is the default ({@code BuiltInPackProfileService}). This service
+ * built-in pack is the default ({@code BuiltInPackSource}). This service
  * only ever reads the instance; it never writes to it.
  *
  * <p>Sources: {@code minecraftinstance.json} for the pack IDs, the mod loader, the
@@ -70,7 +70,7 @@ public final class InstanceReaderService implements Service {
                     "That folder does not hold a CurseForge instance's minecraftinstance.json and manifest.json.",
                     "Looked in: " + instanceDirectory,
                     "Point ServerCraft at the instance folder inside your CurseForge minecraft folder,"
-                            + " or skip this: the built-in pack profile is enough, and it is what a friend's machine uses."));
+                            + " or skip this: the built-in pack is enough, and it is what a friend's machine uses."));
         }
         final OperationResult<JsonObject> instanceRoot = readObjectFile(instanceFile, "the instance file");
         if (instanceRoot.isFailure()) {
@@ -140,7 +140,7 @@ public final class InstanceReaderService implements Service {
                     "The instance files do not record everything ServerCraft reads.",
                     missingValue.getMessage(),
                     "Let CurseForge verify the instance, then try again."
-                            + " The built-in pack profile still knows the 4.0.3 values."));
+                            + " The built-in pack still knows the 4.0.3 values."));
         }
     }
 

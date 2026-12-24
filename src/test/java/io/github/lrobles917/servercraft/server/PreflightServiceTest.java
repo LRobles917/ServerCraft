@@ -140,6 +140,8 @@ class PreflightServiceTest {
         assertTrue(reportResult.getValue().isStartable());
         assertTrue(reportResult.getValue().getWarnings().stream()
                 .anyMatch(issue -> issue.message().contains("server-files zip is not cached")));
+        assertTrue(reportResult.getValue().getWarnings().stream()
+                .anyMatch(issue -> issue.hint().contains("(about 297 MB)")));
     }
 
     @Test

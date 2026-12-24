@@ -23,8 +23,8 @@ project: `./servercraft.sh` opens the window, or runs `--headless
 <up|down|status|logs|backup>` (backup arrives with #6); core types live in
 `io.github.lrobles917.servercraft.core`,
 per-OS paths in `paths`, the headless entry point in `headless`, each screen in
-`screens/<name>` with its own `Service` (`setup`, `server`), the built-in pack profile in
-`pack`, the CurseForge instance reader in `instance`, a minimal JSON parser in `json`, the
+`screens/<name>` with its own `Service` (`setup`, `server`), the pack model and the built-in
+pack in `pack`, the CurseForge instance reader in `instance`, a minimal JSON parser in `json`, the
 settings model and the RAM rules in `settings`, the Compose/env writers in `compose`, the
 server-files downloader in `download`, container-runtime detection in `runtime`, the
 container commands, preflight, whitelist sync and the voice chat address in `server`,
@@ -74,6 +74,17 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   file `10203038`, which the instance records as `alternateFileId`.
   `TYPE=AUTO_CURSEFORGE` does not work with the owner's key. Details and the working
   setup: `docs/spike-findings.md`, `spike/route-a.compose.yaml`.
+- **Packs (decided in #40):** a pack is a `PackDefinition` and comes from a `PackSource`; the
+  built-in one is `BuiltInPackSource`. The definition holds everything that differs between
+  packs: IDs, loader (`ModLoader`), Java version, the pack's own world types, RAM guidance
+  and whether it has Simple Voice Chat. Nothing else may assume Vault Hunters, and its
+  `compose.yaml` must stay the same line for line (`ComposeWriterServiceTest`). The word
+  *profile* is kept for the server profiles of #39.
+- **Java version (#40):** `JavaVersionService` asks Mojang's version list once, when a pack is
+  chosen; the answer picks the image tag (`java8` to `java25`) and is kept in the definition.
+- **World type names (#40):** Minecraft 1.19 renamed `default` to `minecraft:normal` and
+  `largeBiomes` to `minecraft:large_biomes`. With a name it doesn't know the server only logs
+  a warning and makes a normal world, so always go through `WorldType.getLevelTypeFor`.
 - **World type (decided 2026-12-21): Sky Vaults** — `LEVEL_TYPE=the_vault:sky_vaults`,
   verified on a fresh world in the spike (~60 s to `Done`; the world's `level.dat`
   records the generator). It only matters when the world is first created.
@@ -142,7 +153,9 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   (`StartPreparationService`), so the container runs with the amount the owner just saw;
   `--headless up --memory <n>G` wins over everything, and `up` on a running server
   changes nothing. The container is capped at the heap + 2 GB; the JVM uses about 1.1 GiB above
-  the heap when idle. Windows and macOS have no `/proc/meminfo`, so there the limit is the
+  the heap when idle. These are Vault Hunters' numbers, kept in its `MemoryGuidance` (#40).
+  Another pack is suggested up to what its author recommends, warned below that, and capped at
+  the heap + 3 GB (443 mods used 1.9 GiB beyond the heap, #38). Windows and macOS have no `/proc/meminfo`, so there the limit is the
   container engine's total memory (`docker info`) minus 1.5 GB: 6 GB on a 16 GB Windows PC
   (#31). If neither can be read, it is 8 GB. Priority: `--memory` flag, then the
   `SERVERCRAFT_MEMORY` env var, then `server.memory` in the settings file (unless `auto`),

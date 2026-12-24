@@ -79,7 +79,7 @@ class InstanceReaderServiceTest {
 
         assertTrue(instanceResult.isFailure());
         assertEquals("CurseForge instance not found", instanceResult.getError().getErrorTitle());
-        assertTrue(instanceResult.getError().getSuggestedAction().contains("built-in pack profile"));
+        assertTrue(instanceResult.getError().getSuggestedAction().contains("built-in pack"));
     }
 
     @Test

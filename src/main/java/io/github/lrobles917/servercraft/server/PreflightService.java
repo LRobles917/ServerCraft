@@ -15,12 +15,16 @@ import io.github.lrobles917.servercraft.compose.EnvFileService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
+import io.github.lrobles917.servercraft.pack.PackDefinition;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
+import io.github.lrobles917.servercraft.pack.ResolvedPack;
+import io.github.lrobles917.servercraft.pack.ServerFiles;
 import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
 import io.github.lrobles917.servercraft.runtime.RuntimeDetection;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.MemoryConcern;
+import io.github.lrobles917.servercraft.settings.MemoryGuidance;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 
 /**
@@ -30,6 +34,10 @@ import io.github.lrobles917.servercraft.settings.ServerSettings;
  * comes with what to do about it.
  */
 public final class PreflightService implements Service {
+
+    /** Decimal units: Vault Hunters' 297,152,980 bytes read as 297 MB. */
+    private static final long BYTES_PER_MEGABYTE = 1_000_000L;
+    private static final long BYTES_PER_GIGABYTE = 1_000_000_000L;
 
     private final ContainerRuntimeService runtimeService;
     private final EnvFileService envFileService;
@@ -81,9 +89,22 @@ public final class PreflightService implements Service {
         checkRuntime(issues);
         checkComposeFile(hostPaths, issues);
         checkApiKey(hostPaths, issues);
-        checkServerFilesZip(settings, hostPaths, issues);
-        checkMemory(settings, memoryFlagGigabytes, issues);
-        checkPorts(settings, issues);
+        final OperationResult<ResolvedPack> packResult =
+                packResolutionService.resolvePack(settings.instanceDirectory());
+        if (packResult.isFailure()) {
+            issues.add(new PreflightIssue(
+                    PreflightSeverity.BLOCKING,
+                    "The pack could not be resolved: " + packResult.getError().getErrorMessage(),
+                    packResult.getError().getSuggestedAction()));
+        } else {
+            final PackDefinition definition = packResult.getValue().definition();
+            checkServerFilesZip(definition.serverFiles(), hostPaths, issues);
+            checkMemory(settings, memoryFlagGigabytes, definition.memoryGuidance(), issues);
+            if (definition.hasVoiceChat()) {
+                checkVoicePort(settings, issues);
+            }
+        }
+        checkGamePort(settings, issues);
         return OperationResult.success(new PreflightReport(issues));
     }
 
@@ -129,42 +150,45 @@ public final class PreflightService implements Service {
     }
 
     private void checkServerFilesZip(
-            final ServerSettings settings, final HostPaths hostPaths, final List<PreflightIssue> issues) {
-        final OperationResult<io.github.lrobles917.servercraft.pack.ResolvedPack> packResult =
-                packResolutionService.resolvePack(settings.instanceDirectory());
-        if (packResult.isFailure()) {
-            issues.add(new PreflightIssue(
-                    PreflightSeverity.BLOCKING,
-                    "The pack could not be resolved: " + packResult.getError().getErrorMessage(),
-                    packResult.getError().getSuggestedAction()));
-            return;
-        }
+            final ServerFiles serverFiles, final HostPaths hostPaths, final List<PreflightIssue> issues) {
         final Path zipFile = hostPaths.serverCacheDirectory().resolve("downloads")
-                .resolve(String.valueOf(packResult.getValue().profile().serverFilesFileId()))
+                .resolve(String.valueOf(serverFiles.fileId()))
                 .resolve("server-files.zip");
         if (!Files.isRegularFile(zipFile)) {
             issues.add(new PreflightIssue(
                     PreflightSeverity.WARNING,
                     "The pack's server-files zip is not cached yet.",
-                    "Start will download it (about 297 MB) and check its SHA-1."));
+                    "Start will download it" + describeDownloadSize(serverFiles) + " and check its SHA-1."));
         }
+    }
+
+    private static String describeDownloadSize(final ServerFiles serverFiles) {
+        if (serverFiles.sizeBytes().isEmpty()) {
+            return "";
+        }
+        final long sizeBytes = serverFiles.sizeBytes().getAsLong();
+        return sizeBytes >= BYTES_PER_GIGABYTE
+                ? " (about %.1f GB)".formatted((double) sizeBytes / BYTES_PER_GIGABYTE)
+                : " (about " + Math.max(1, Math.round((double) sizeBytes / BYTES_PER_MEGABYTE)) + " MB)";
     }
 
     private void checkMemory(
             final ServerSettings settings,
             final OptionalInt memoryFlagGigabytes,
+            final MemoryGuidance memoryGuidance,
             final List<PreflightIssue> issues) {
         final OperationResult<MemoryAllocation> memoryResult = memoryService.resolveMemoryAllocation(
-                settings.memoryGigabytes(), System.getenv(), memoryFlagGigabytes);
+                settings.memoryGigabytes(), System.getenv(), memoryFlagGigabytes, memoryGuidance);
         if (memoryResult.isFailure()) {
             return;
         }
-        for (final MemoryConcern concern : memoryService.findMemoryConcerns(memoryResult.getValue().gigabytes())) {
+        for (final MemoryConcern concern
+                : memoryService.findMemoryConcerns(memoryResult.getValue().gigabytes(), memoryGuidance)) {
             issues.add(new PreflightIssue(PreflightSeverity.WARNING, concern.message(), concern.hint()));
         }
     }
 
-    private static void checkPorts(final ServerSettings settings, final List<PreflightIssue> issues) {
+    private static void checkGamePort(final ServerSettings settings, final List<PreflightIssue> issues) {
         try (ServerSocket gameProbe = new ServerSocket(settings.gamePort())) {
             // Binding is the probe; a bound socket means the port was free.
             if (!gameProbe.isBound()) {
@@ -179,6 +203,9 @@ public final class PreflightService implements Service {
                     "The game port " + settings.gamePort() + " (TCP) is already in use.",
                     "Close what holds it, or change the port in the settings file."));
         }
+    }
+
+    private static void checkVoicePort(final ServerSettings settings, final List<PreflightIssue> issues) {
         try (DatagramSocket ignoredVoiceProbe = new DatagramSocket(settings.voicePort())) {
             if (!ignoredVoiceProbe.isBound()) {
                 issues.add(new PreflightIssue(

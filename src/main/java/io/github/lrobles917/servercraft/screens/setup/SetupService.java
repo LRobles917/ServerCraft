@@ -18,9 +18,11 @@ import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.instance.InstanceInfo;
 import io.github.lrobles917.servercraft.instance.InstanceReaderService;
+import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
 import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.ModReference;
 import io.github.lrobles917.servercraft.pack.ModSide;
+import io.github.lrobles917.servercraft.pack.PackDefinition;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
@@ -86,6 +88,14 @@ public final class SetupService implements Service {
     }
 
     /**
+     * @return the pack the setup screen offers world types and a default name for; the
+     *         built-in one until servers can have different packs (#39)
+     */
+    public PackDefinition getPackDefinition() {
+        return BuiltInPackSource.getPackDefinition();
+    }
+
+    /**
      * @return true when a playit.gg key is stored, so the tunnel runs with the server;
      *         the key itself is never read back
      */
@@ -141,7 +151,8 @@ public final class SetupService implements Service {
         }
         final boolean isTunnelOn = isPlayitKeyStored();
         final OperationResult<MemoryAllocation> memoryResult = memoryService.resolveMemoryAllocation(
-                settings.memoryGigabytes(), System.getenv(), OptionalInt.empty());
+                settings.memoryGigabytes(), System.getenv(), OptionalInt.empty(),
+                pack.definition().memoryGuidance());
         if (memoryResult.isFailure()) {
             return OperationResult.failure(memoryResult.getError());
         }
@@ -155,7 +166,7 @@ public final class SetupService implements Service {
                 .map(serverMod -> serverMod.displayName())
                 .collect(Collectors.toList());
         return OperationResult.success(
-                "Saved: " + pack.profile().packName() + " " + pack.profile().packVersion()
+                "Saved: " + pack.definition().packName() + " " + pack.definition().packVersion()
                         + (serverModNames.isEmpty() ? "" : " with " + String.join(", ", serverModNames))
                         + ", " + memoryResult.getValue().gigabytes() + " GB of RAM ("
                         + memoryResult.getValue().reason() + ")."
