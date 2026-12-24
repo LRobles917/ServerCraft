@@ -135,7 +135,9 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   (`StartPreparationService`), so the container runs with the amount the owner just saw;
   `--headless up --memory <n>G` wins over everything, and `up` on a running server
   changes nothing. The container is capped at the heap + 2 GB; the JVM uses about 1.1 GiB above
-  the heap when idle. If free RAM can't be read, it is 8 GB. Priority: `--memory` flag, then the
+  the heap when idle. Windows and macOS have no `/proc/meminfo`, so there the limit is the
+  container engine's total memory (`docker info`) minus 1.5 GB: 6 GB on a 16 GB Windows PC
+  (#31). If neither can be read, it is 8 GB. Priority: `--memory` flag, then the
   `SERVERCRAFT_MEMORY` env var, then `server.memory` in the settings file (unless `auto`),
   then the suggestion.
 

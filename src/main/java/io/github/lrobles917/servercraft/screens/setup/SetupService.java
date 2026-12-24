@@ -24,6 +24,7 @@ import io.github.lrobles917.servercraft.pack.ModSide;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
@@ -69,7 +70,7 @@ public final class SetupService implements Service {
         this.composeWriterService = new ComposeWriterService(addSelinuxMountLabel);
         this.modClassificationService = new ModClassificationService(Optional.of(getOwnerModSidesFile()));
         this.packResolutionService = new PackResolutionService(modClassificationService);
-        this.memoryService = new MemoryAllocationService();
+        this.memoryService = MemoryAllocationService.createForThisComputer(new ProcessCommandRunner());
         this.playitKeyFileService = new PlayitKeyFileService();
     }
 

@@ -98,7 +98,8 @@ public final class ServerScreen extends Screen {
     private final ContainerRuntimeService runtimeService =
             new ContainerRuntimeService(commandRunner);
     private final SettingsFileService settingsFileService = new SettingsFileService();
-    private final MemoryAllocationService memoryService = new MemoryAllocationService();
+    private final MemoryAllocationService memoryService =
+            MemoryAllocationService.createForThisComputer(commandRunner);
     private final EnvFileService envFileService = new EnvFileService();
     private final PlayitKeyFileService playitKeyFileService = new PlayitKeyFileService();
     private final HostPaths hostPaths;

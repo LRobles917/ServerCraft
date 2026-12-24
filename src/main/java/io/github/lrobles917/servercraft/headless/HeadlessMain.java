@@ -160,7 +160,7 @@ public final class HeadlessMain {
         final OperationResult<PreflightReport> preflightResult = new PreflightService(
                 new ContainerRuntimeService(commandRunner),
                 new EnvFileService(),
-                new MemoryAllocationService(),
+                MemoryAllocationService.createForThisComputer(commandRunner),
                 packResolutionService)
                 .runPreflight(settings, hostPaths, memoryFlagGigabytes);
         if (preflightResult.isFailure()) {
@@ -189,7 +189,7 @@ public final class HeadlessMain {
         final OperationResult<MemoryAllocation> memoryResult = new StartPreparationService(
                 hostPaths,
                 new ComposeWriterService(isLinux()),
-                new MemoryAllocationService(),
+                MemoryAllocationService.createForThisComputer(commandRunner),
                 packResolutionService,
                 System.getenv())
                 .prepareComposeFile(settings, memoryFlagGigabytes);
