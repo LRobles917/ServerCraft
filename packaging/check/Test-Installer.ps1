@@ -65,6 +65,7 @@ function Wait-ForResult([scriptblock] $Check, [int] $Seconds, [string] $Message)
         if ($Result) { return $Result }
         Start-Sleep 1
     }
+    Save-Screenshot ($ScreenshotFile -replace '\.png$', '-failed.png')
     $InstallLog = Join-Path $CacheDirectory 'updates\install-update.log'
     if (Test-Path $InstallLog) { Get-Content $InstallLog -Tail 60 | Write-Host }
     throw "FAILED: $Message"
@@ -75,7 +76,7 @@ function Wait-ForUpdate {
         "still $(Get-InstalledVersions) three minutes after the update" | Out-Null
 }
 
-function Find-Button([string] $Name) {
+function Find-Button([string] $Name, [string] $WindowTitle = 'ServerCraft') {
     $Condition = New-Object System.Windows.Automation.AndCondition(
         (New-Object System.Windows.Automation.PropertyCondition(
             [System.Windows.Automation.AutomationElement]::NameProperty, $Name)),
@@ -85,10 +86,14 @@ function Find-Button([string] $Name) {
     $Window = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
         [System.Windows.Automation.TreeScope]::Children,
         (New-Object System.Windows.Automation.PropertyCondition(
-            [System.Windows.Automation.AutomationElement]::NameProperty, 'ServerCraft')))
+            [System.Windows.Automation.AutomationElement]::NameProperty, $WindowTitle)))
     if ($Window) {
         $Window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $Condition)
     }
+}
+
+function Invoke-Button($Button) {
+    $Button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
 function Save-Screenshot([string] $File) {
@@ -177,7 +182,10 @@ try {
     $OldWindow = Start-Process $WindowLauncher -PassThru
     $UpdateButton = Wait-ForResult { Find-Button 'Update' } 60 'the window offered no update'
     Save-Screenshot ($ScreenshotFile -replace '\.png$', '-update.png')
-    $UpdateButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Invoke-Button $UpdateButton
+    # A new installation opens on the setup screen, where typed text would be lost.
+    Invoke-Button (Wait-ForResult { Find-Button 'Update now' 'Update ServerCraft' } 60 `
+        'the setup screen did not ask before closing')
     Wait-ForUpdate
     Assert-True $OldWindow.HasExited 'the update did not wait for the window to close'
     Wait-ForResult { Find-Button ('Settings' + [char] 0x2026) ; Find-Button 'Save and continue' } 60 `
