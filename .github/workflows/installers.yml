@@ -30,8 +30,6 @@ env:
 jobs:
   rpm:
     name: Linux .rpm
-    # TEMPORARY: Adoptium's download service is offline. Remove before merging.
-    if: false
     runs-on: ubuntu-24.04
     # Built on Fedora, so the package asks for Fedora's own library packages.
     container: registry.fedoraproject.org/fedora:45
@@ -92,13 +90,14 @@ jobs:
 
   check-linux:
     name: Check on ${{ matrix.image }}
-    needs: [deb]
+    needs: [rpm, deb]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
+          - { image: "registry.fedoraproject.org/fedora:45", type: rpm }
           - { image: "docker.io/library/ubuntu:22.04", type: deb }
           - { image: "docker.io/library/ubuntu:26.04", type: deb }
           - { image: "docker.io/library/debian:12", type: deb }
