@@ -27,10 +27,12 @@ class ContainerCommandServiceTest {
     private static final class RecordingRunner implements CommandRunner {
         private final Map<String, CommandOutput> answersByCommand = new HashMap<>();
         private final List<List<String>> recordedCommands = new ArrayList<>();
+        private final List<Duration> recordedTimeouts = new ArrayList<>();
 
         @Override
         public OperationResult<CommandOutput> run(final Duration timeout, final List<String> command) {
             recordedCommands.add(command);
+            recordedTimeouts.add(timeout);
             final CommandOutput answer = answersByCommand.get(String.join(" ", command));
             if (answer == null) {
                 return OperationResult.failure(new UserFacingError(
@@ -55,7 +57,47 @@ class ContainerCommandServiceTest {
         assertTrue(startResult.isSuccess());
         assertEquals(
                 List.of("podman", "compose", "-f", "/data/server/compose.yaml", "up", "-d", "--remove-orphans"),
-                runner.recordedCommands.getFirst());
+                runner.recordedCommands.getLast());
+        assertEquals(ContainerCommandService.START_TIMEOUT, runner.recordedTimeouts.getLast(),
+                "the first start may be downloading the image");
+    }
+
+    @Test
+    void startClearsStoppedPodmanContainersFirstSoAChangedComposeFileCannotHangIt() {
+        final RecordingRunner runner = new RecordingRunner();
+        runner.answersByCommand.put("podman rm --ignore servercraft-playit servercraft",
+                new CommandOutput(0, ""));
+        runner.answersByCommand.put("podman compose -f /data/server/compose.yaml up -d --remove-orphans",
+                new CommandOutput(0, ""));
+
+        assertTrue(service(runner).startServer().isSuccess());
+
+        assertEquals(2, runner.recordedCommands.size());
+        assertEquals(List.of("podman", "rm", "--ignore", "servercraft-playit", "servercraft"),
+                runner.recordedCommands.getFirst(), "never --force: a running server must stay");
+    }
+
+    @Test
+    void containersThatCannotBeClearedDoNotStopTheStart() {
+        final RecordingRunner runner = new RecordingRunner();
+        runner.answersByCommand.put("podman rm --ignore servercraft-playit servercraft",
+                new CommandOutput(2, "container is running"));
+        runner.answersByCommand.put("podman compose -f /data/server/compose.yaml up -d --remove-orphans",
+                new CommandOutput(0, ""));
+
+        assertTrue(service(runner).startServer().isSuccess());
+    }
+
+    @Test
+    void dockerReplacesChangedContainersItselfSoNothingIsClearedFirst() {
+        final RecordingRunner runner = new RecordingRunner();
+        runner.answersByCommand.put("docker compose -f /data/server/compose.yaml up -d --remove-orphans",
+                new CommandOutput(0, ""));
+
+        assertTrue(new ContainerCommandService(runner, List.of("docker", "compose"), COMPOSE_FILE)
+                .startServer().isSuccess());
+
+        assertEquals(1, runner.recordedCommands.size());
     }
 
     @Test
