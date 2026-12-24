@@ -64,7 +64,10 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
 - **Runtime (confirmed 2026-12-21):** Compose, run with Podman on Linux
   (`podman compose` → podman-compose 1.6.0). On Windows and macOS the same file runs
   under Docker Desktop's `docker compose`; the app writes mount options per OS (`:Z` only
-  on Linux, where SELinux is enforcing). Kubernetes is an optional later target (#9),
+  on Linux, where SELinux is enforcing). Before every `up`, Start removes the stopped
+  `servercraft` and `servercraft-playit` containers (Podman only, never `--force`):
+  podman-compose 1.6.0 hangs forever when `compose.yaml` changed and an old container is
+  still there (#37). Kubernetes is an optional later target (#9),
   generated from the same settings model.
 - **Server image (decided in #1):** `itzg/minecraft-server:java17` with `TYPE=FORGE`
   and the pack team's **official server-files zip** as `GENERIC_PACK`. For 4.0.3 that is

@@ -38,9 +38,14 @@ public final class ContainerCommandService implements Service {
     static final String TUNNEL_AGENT_CONTAINER_NAME = "servercraft-playit";
 
     /**
-     * Compose start/stop can legitimately take minutes (world save, image pull).
+     * Stopping can legitimately take minutes (world save).
      */
     private static final Duration COMMAND_TIMEOUT = Duration.ofMinutes(10);
+
+    /**
+     * The first start downloads the server image, which takes a while on a slow connection.
+     */
+    static final Duration START_TIMEOUT = Duration.ofMinutes(45);
 
     /**
      * What Podman and Docker print when a container doesn't exist. Any other failure
@@ -75,7 +80,26 @@ public final class ContainerCommandService implements Service {
      * @return success when the server is starting; the world saves on the next stop
      */
     public OperationResult<Void> startServer() {
-        return runCompose(List.of("up", "-d", "--remove-orphans"), "The server did not start");
+        removeStoppedPodmanContainers();
+        return runCompose(START_TIMEOUT, List.of("up", "-d", "--remove-orphans"), "The server did not start");
+    }
+
+    /**
+     * Clears the way for podman-compose 1.6.0. When compose.yaml changed since the last
+     * start (a different amount of RAM is enough), its {@code up} removes the network
+     * container along with the changed one, doesn't create it again, and then waits
+     * forever for it (#37). With no old container to replace, it never gets there.
+     *
+     * <p>Without {@code --force}, Podman refuses to remove a running container. The world
+     * is in the data folder, not in the container. A failure here isn't reported: if it
+     * matters, {@code up} fails right after with the reason.
+     */
+    private void removeStoppedPodmanContainers() {
+        if (!"podman".equals(getRuntimeBinary())) {
+            return;
+        }
+        commandRunner.run(COMMAND_TIMEOUT, List.of(
+                "podman", "rm", "--ignore", TUNNEL_AGENT_CONTAINER_NAME, CONTAINER_NAME));
     }
 
     /**
@@ -83,7 +107,7 @@ public final class ContainerCommandService implements Service {
      *         in #1)
      */
     public OperationResult<Void> stopServer() {
-        return runCompose(List.of("stop"), "The server did not stop");
+        return runCompose(COMMAND_TIMEOUT, List.of("stop"), "The server did not stop");
     }
 
     /**
@@ -221,7 +245,7 @@ public final class ContainerCommandService implements Service {
     }
 
     private OperationResult<Void> runCompose(
-            final List<String> composeArguments, final String failureTitle) {
+            final Duration timeout, final List<String> composeArguments, final String failureTitle) {
         if (composeCommand.isEmpty()) {
             return OperationResult.failure(noRuntimeError());
         }
@@ -230,7 +254,7 @@ public final class ContainerCommandService implements Service {
         command.add(composeFile.toString());
         command.addAll(composeArguments);
         final OperationResult<CommandOutput> commandResult =
-                commandRunner.run(COMMAND_TIMEOUT, command);
+                commandRunner.run(timeout, command);
         if (commandResult.isFailure()) {
             return OperationResult.failure(commandResult.getError());
         }
