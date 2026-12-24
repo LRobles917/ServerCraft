@@ -68,7 +68,7 @@ public final class VoiceChatAddressService implements Service {
             final CommandRunner commandRunner,
             final String runtimeBinary) {
         Objects.requireNonNull(hostPaths, "hostPaths");
-        this.configFile = hostPaths.getServerWorldDirectory().resolve(CONFIG_RELATIVE_PATH);
+        this.configFile = hostPaths.serverWorldDirectory().resolve(CONFIG_RELATIVE_PATH);
         this.scratchDirectory = hostPaths.serverDataDirectory();
         this.hostNameResolver = Objects.requireNonNull(hostNameResolver, "hostNameResolver");
         this.commandRunner = Objects.requireNonNull(commandRunner, "commandRunner");

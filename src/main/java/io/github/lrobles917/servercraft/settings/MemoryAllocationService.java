@@ -23,7 +23,7 @@ import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
 /**
  * The RAM rules from #10: suggest the heap from free memory, and resolve the effective
  * amount by priority — the {@code --memory <n>G} flag, then the {@code SERVERCRAFT_MEMORY}
- * environment variable, then {@code server.json}'s memory unless it is "auto", then the
+ * environment variable, then the server's own saved memory unless it is "auto", then the
  * suggestion, then 8 GB.
  *
  * <p>The suggestion reads {@code MemAvailable} from {@code /proc/meminfo} (not

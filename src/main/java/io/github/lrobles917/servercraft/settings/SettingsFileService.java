@@ -1,10 +1,7 @@
 package io.github.lrobles917.servercraft.settings;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,20 +16,17 @@ import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.json.JsonArray;
+import io.github.lrobles917.servercraft.json.JsonFileService;
 import io.github.lrobles917.servercraft.json.JsonNull;
 import io.github.lrobles917.servercraft.json.JsonNumber;
 import io.github.lrobles917.servercraft.json.JsonObject;
-import io.github.lrobles917.servercraft.json.JsonParser;
 import io.github.lrobles917.servercraft.json.JsonString;
-import io.github.lrobles917.servercraft.json.JsonSyntaxException;
 import io.github.lrobles917.servercraft.json.JsonValue;
-import io.github.lrobles917.servercraft.json.JsonWriter;
 
 /**
- * Reads and writes {@code server.json} in the config directory — the settings the setup
- * screen (#5) edits and the Compose writer (#4) consumes. A missing file means "not set
- * up yet" and yields the defaults, never an error; a corrupt or invalid file is a
- * readable error so the owner can fix it instead of losing their choices.
+ * Turns a server's settings into JSON and back, and says what is wrong with them. It also
+ * reads {@code server.json}, the single file ServerCraft kept before it could hold several
+ * servers (#39); {@code ProfileStoreService} turns that file into the first profile.
  */
 public final class SettingsFileService implements Service {
 
@@ -47,6 +41,8 @@ public final class SettingsFileService implements Service {
      */
     static final Set<String> DIFFICULTIES = Set.of("peaceful", "easy", "normal", "hard");
 
+    private final JsonFileService jsonFileService = new JsonFileService();
+
     /**
      * Reads the settings file.
      *
@@ -59,51 +55,33 @@ public final class SettingsFileService implements Service {
         if (!Files.isRegularFile(settingsFile)) {
             return OperationResult.success(ServerSettings.defaultSettings());
         }
-        final JsonValue documentRoot;
-        try {
-            documentRoot = JsonParser.parse(Files.readString(settingsFile, StandardCharsets.UTF_8));
-        } catch (final JsonSyntaxException syntaxException) {
-            return OperationResult.failure(corruptSettingsError(syntaxException.getMessage()));
-        } catch (final IOException | SecurityException readException) {
-            return OperationResult.failure(UserFacingError.fromUnexpectedThrowable(readException));
-        }
-        if (!(documentRoot instanceof JsonObject rootObject)) {
-            return OperationResult.failure(corruptSettingsError("the file is not a JSON object"));
-        }
-        return fromJsonObject(rootObject);
+        return jsonFileService.readObject(settingsFile)
+                .flatMap(rootObject -> createSettings(rootObject, settingsFile.toString()));
     }
 
     /**
-     * Writes the settings file atomically: the new content lands in a temporary file
-     * that then replaces {@code server.json}, so a crash halfway cannot corrupt it.
-     *
-     * @param settingsFile the {@code server.json} to write
-     * @param settings     the settings to store
-     * @return success, or a readable error; never throws
+     * @param rootObject      every setting, by the name it has in the settings files
+     * @param fileDescription the file or files it came from, named in an error
+     * @return the settings, or a readable error saying which value is wrong
      */
-    public OperationResult<Void> writeSettings(final Path settingsFile, final ServerSettings settings) {
-        Objects.requireNonNull(settingsFile, "settingsFile");
+    public OperationResult<ServerSettings> createSettings(
+            final JsonObject rootObject, final String fileDescription) {
+        Objects.requireNonNull(rootObject, "rootObject");
+        Objects.requireNonNull(fileDescription, "fileDescription");
+        return fromJsonObject(rootObject, fileDescription);
+    }
+
+    /**
+     * @param settings the settings to store
+     * @return every setting by its name in the settings files, or a readable error when a
+     *         value isn't valid, so nothing invalid is ever written
+     */
+    public OperationResult<JsonObject> createJsonObject(final ServerSettings settings) {
         Objects.requireNonNull(settings, "settings");
-        final Optional<String> validationProblem = validate(settings);
-        if (validationProblem.isPresent()) {
-            return OperationResult.failure(invalidSettingsError(validationProblem.get()));
-        }
-        try {
-            final Path temporaryFile = settingsFile.resolveSibling(settingsFile.getFileName() + ".tmp");
-            Files.createDirectories(settingsFile.toAbsolutePath().getParent());
-            Files.writeString(
-                    temporaryFile,
-                    JsonWriter.write(toJsonObject(settings)) + "\n",
-                    StandardCharsets.UTF_8);
-            Files.move(temporaryFile, settingsFile, StandardCopyOption.REPLACE_EXISTING);
-            return OperationResult.success(null);
-        } catch (final IOException | SecurityException writeException) {
-            return OperationResult.failure(new UserFacingError(
-                    "Settings could not be saved",
-                    "ServerCraft could not write the settings file.",
-                    writeException.toString(),
-                    "Check the permissions of the config folder, then save again."));
-        }
+        return validate(settings)
+                .map(problem -> OperationResult.<JsonObject>failure(new UserFacingError(
+                        "Settings are not valid", problem, "", "Change the value, then save again.")))
+                .orElseGet(() -> OperationResult.success(toJsonObject(settings)));
     }
 
     /**
@@ -165,7 +143,8 @@ public final class SettingsFileService implements Service {
                 || HostAndPort.parse(addressText).isPresent();
     }
 
-    private static OperationResult<ServerSettings> fromJsonObject(final JsonObject rootObject) {
+    private static OperationResult<ServerSettings> fromJsonObject(
+            final JsonObject rootObject, final String fileDescription) {
         try {
             final Optional<Path> instanceDirectory =
                     optionalString(rootObject, "instanceDirectory").map(Path::of);
@@ -175,7 +154,7 @@ public final class SettingsFileService implements Service {
             if (worldType.isEmpty()) {
                 return OperationResult.failure(invalidSettingsError(
                         "worldType must be sky_vaults, normal, flat, large_biomes, amplified"
-                                + " or a world type ID like mod:type"));
+                                + " or a world type ID like mod:type", fileDescription));
             }
             final ServerSettings settings = new ServerSettings(
                     instanceDirectory,
@@ -194,11 +173,11 @@ public final class SettingsFileService implements Service {
                             optionalString(rootObject, "voiceTunnelAddress")));
             final Optional<String> validationProblem = validate(settings);
             if (validationProblem.isPresent()) {
-                return OperationResult.failure(invalidSettingsError(validationProblem.get()));
+                return OperationResult.failure(invalidSettingsError(validationProblem.get(), fileDescription));
             }
             return OperationResult.success(settings);
         } catch (final MissingValueException missingValue) {
-            return OperationResult.failure(invalidSettingsError(missingValue.getMessage()));
+            return OperationResult.failure(invalidSettingsError(missingValue.getMessage(), fileDescription));
         }
     }
 
@@ -271,20 +250,12 @@ public final class SettingsFileService implements Service {
         return new MissingValueException("Missing " + description);
     }
 
-    private static UserFacingError corruptSettingsError(final String detail) {
-        return new UserFacingError(
-                "Settings could not be read",
-                "server.json is not valid JSON.",
-                detail,
-                "Fix it by hand, or delete it to fall back to the defaults.");
-    }
-
-    private static UserFacingError invalidSettingsError(final String problem) {
+    private static UserFacingError invalidSettingsError(final String problem, final String fileDescription) {
         return new UserFacingError(
                 "Settings are not valid",
-                problem,
+                problem + " (in " + fileDescription + ").",
                 "",
-                "Fix server.json by hand, or change the value in ServerCraft and save again.");
+                "Fix the file by hand, then try again.");
     }
 
     /**

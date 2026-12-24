@@ -44,7 +44,7 @@ class StartPreparationServiceTest {
     private static StartPreparationService preparationAt(
             final Path dataDirectory, final Path cacheDirectory, final Map<String, String> environment) {
         return new StartPreparationService(
-                new HostPaths(dataDirectory, cacheDirectory),
+                new HostPaths(dataDirectory, cacheDirectory, dataDirectory.resolve("data")),
                 new ComposeWriterService(true),
                 new MemoryAllocationService(() -> MEMINFO_11_GB_FREE, OptionalLong::empty),
                 new PackResolutionService(new ModClassificationService()),

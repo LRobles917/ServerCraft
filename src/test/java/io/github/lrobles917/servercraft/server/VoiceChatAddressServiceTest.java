@@ -63,7 +63,8 @@ class VoiceChatAddressServiceTest {
             final Path dataDirectory, final HostNameResolver resolver, final CommandRunner commandRunner,
             final String runtimeBinary) {
         return new VoiceChatAddressService(
-                new HostPaths(dataDirectory, dataDirectory.resolve("cache")), resolver, commandRunner, runtimeBinary);
+                new HostPaths(
+                        dataDirectory, dataDirectory.resolve("cache"), dataDirectory.resolve("data")), resolver, commandRunner, runtimeBinary);
     }
 
     @Test

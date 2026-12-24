@@ -90,7 +90,7 @@ public final class AppPathsService implements Service {
     }
 
     /**
-     * @return where settings files live ({@code server.json} once #4 writes it)
+     * @return where settings files live (the saved servers and the preferences)
      */
     public Path getConfigDirectory() {
         return configDirectory;

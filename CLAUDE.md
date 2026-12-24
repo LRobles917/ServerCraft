@@ -20,12 +20,12 @@ tunnel, joining guide, start at boot), #19 (installers), #21 (CurseForge downloa
 redirect) and #23 (sorting added mods) done.** The work items are
 GitHub issues #1–#11, #19, #21 and #23 in `LRobles917/ServerCraft` (private). The repo root is the Gradle
 project: `./servercraft.sh` opens the window, or runs `--headless
-<up|down|status|logs|backup>` (backup arrives with #6); core types live in
+<up|down|status|logs|backup|profiles>` (backup arrives with #6); core types live in
 `io.github.lrobles917.servercraft.core`,
 per-OS paths in `paths`, the headless entry point in `headless`, each screen in
 `screens/<name>` with its own `Service` (`setup`, `server`), the pack model and the built-in
 pack in `pack`, the CurseForge instance reader in `instance`, a minimal JSON parser in `json`, the
-settings model and the RAM rules in `settings`, the Compose/env writers in `compose`, the
+settings model and the RAM rules in `settings`, the saved servers in `profile`, the Compose/env writers in `compose`, the
 server-files downloader in `download`, container-runtime detection in `runtime`, the
 container commands, preflight, whitelist sync and the voice chat address in `server`,
 start on its own per OS in `boot`, the theme preference in `theme`, and the window
@@ -87,6 +87,24 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   and whether it has Simple Voice Chat. Nothing else may assume Vault Hunters, and its
   `compose.yaml` must stay the same line for line (`ComposeWriterServiceTest`). The word
   *profile* is kept for the server profiles of #39.
+- **Saved servers (decided in #39):** a profile is one server: its name, world, RAM, world
+  type, message of the day, whitelist, operators, difficulty and view distance.
+  `ProfileStoreService` keeps each in `profiles/<id>/profile.json` in the config folder;
+  `host.json` holds what they share (ports, tunnel addresses) and which one is active. The
+  CurseForge key, the playit.gg key, the theme and `mod-sides.json` are shared too. One server
+  runs at a time, so friends keep the same address, and `data/compose.yaml` is always the
+  active one's. `ServerSettings` is the merged view of both files.
+  - Get the world folder only from `ProfileStoreService.getHostPaths(profile)`, and load the
+    active profile again for each action: `--headless up --profile` can change it while the
+    window is open.
+  - Switch only through `ProfileSwitchService`: it refuses while a server runs, or when it
+    can't tell.
+  - The first server's world stays in `data/data`; the others get `data/servers/<id>/data`.
+    Under Podman the folder belongs to the container's user, and Linux refuses to move it to
+    another parent folder. An ID never changes, not even on a rename.
+  - `server.json` (before #39) becomes the first profile the first time it is needed, and is
+    then left alone for an older ServerCraft. `host.json` is written last, so an interrupted
+    conversion runs again.
 - **Java version (#40):** `JavaVersionService` asks Mojang's version list once, when a pack is
   chosen; the answer picks the image tag (`java8` to `java25`) and is kept in the definition.
 - **World type names (#40):** Minecraft 1.19 renamed `default` to `minecraft:normal` and

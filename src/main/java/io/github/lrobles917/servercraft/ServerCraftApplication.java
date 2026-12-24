@@ -1,6 +1,5 @@
 package io.github.lrobles917.servercraft;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 
 import io.github.lrobles917.servercraft.core.BackgroundTaskRunner;
@@ -8,6 +7,7 @@ import io.github.lrobles917.servercraft.core.ErrorLogWriter;
 import io.github.lrobles917.servercraft.core.ErrorReporter;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.screens.server.ServerScreen;
 import io.github.lrobles917.servercraft.screens.setup.SetupScreen;
 import io.github.lrobles917.servercraft.theme.ThemePreferenceService;
@@ -25,7 +25,7 @@ import javafx.stage.Stage;
  * The launcher window, opened by {@link ServerCraftMain}. Error handling is installed
  * first, so anything unexpected becomes a dialog plus a log entry, never a dead window.
  *
- * <p>On first run (no {@code server.json}) the window opens on the setup screen; after
+ * <p>On first run (nothing set up yet) the window opens on the setup screen; after
  * setup it opens on the server screen, whose Settings button returns to setup.
  */
 public final class ServerCraftApplication extends Application {
@@ -68,8 +68,7 @@ public final class ServerCraftApplication extends Application {
                 errorReporter);
         themeSwitcher.applyToAllWindows();
         final ScreenNavigator screenNavigator = new ScreenNavigator(errorReporter);
-        final boolean firstRun = !Files.isRegularFile(
-                appPaths.getConfigDirectory().resolve("server.json"));
+        final boolean firstRun = !new ProfileStoreService(appPaths).isConfigured();
         final ServerScreen createdServerScreen = new ServerScreen(
                 appPaths, backgroundTaskRunner, errorReporter, themeSwitcher,
                 () -> screenNavigator.showScreen(setupScreen(appPaths, screenNavigator, errorReporter)));

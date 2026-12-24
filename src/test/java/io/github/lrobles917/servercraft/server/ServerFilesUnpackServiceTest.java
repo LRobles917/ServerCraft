@@ -66,7 +66,7 @@ class ServerFilesUnpackServiceTest {
     }
 
     private OperationResult<ServerFilesUnpackOutcome> unpack(final Path zipFile) {
-        return new ServerFilesUnpackService(new HostPaths(dataFolder.getParent(), temporaryFolder))
+        return new ServerFilesUnpackService(new HostPaths(dataFolder.getParent(), temporaryFolder, dataFolder))
                 .unpackServerFiles(zipFile, progressLines::add);
     }
 

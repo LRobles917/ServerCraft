@@ -15,7 +15,7 @@ import java.util.stream.Stream;
  * <p>Every Minecraft server has the types in {@link #getCommonTypes()}. A pack can add its
  * own, such as Vault Hunters' Sky Vaults, and any other mod's type can be named by its ID.
  *
- * @param settingsName the word stored in server.json
+ * @param settingsName the word stored in the settings
  * @param levelType    the value for the container's {@code LEVEL_TYPE} from Minecraft 1.19 on
  * @param oldLevelType the value for older versions, which is often the same
  * @param displayName  the name shown in the setup screen
@@ -91,7 +91,7 @@ public record WorldType(
     }
 
     /**
-     * @param settingsName the word from server.json, or a world type ID the owner typed
+     * @param settingsName the word from the settings, or a world type ID the owner typed
      * @return the world type, or empty if the text is neither a known word nor an ID like
      *         {@code mod:type}
      */

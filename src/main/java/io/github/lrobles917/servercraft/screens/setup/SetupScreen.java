@@ -18,7 +18,6 @@ import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.pack.ModSide;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
-import io.github.lrobles917.servercraft.settings.SettingsFileService;
 import io.github.lrobles917.servercraft.settings.TunnelAddresses;
 import io.github.lrobles917.servercraft.settings.WorldType;
 import io.github.lrobles917.servercraft.ui.ThemeSwitcher;
@@ -52,7 +51,7 @@ import javafx.stage.DirectoryChooser;
  * section takes the owner's optional CurseForge
  * instance folder, with a Browse button and a line saying what the folder holds.
  * Saving asks about added mods ServerCraft doesn't know ({@link ModSidesDialog}), then
- * runs {@link SetupService}, which writes {@code server.json}, the {@code .env}
+ * runs {@link SetupService}, which writes the server's settings, the {@code .env}
  * once, and the generated compose.yaml.
  */
 public final class SetupScreen extends Screen {
@@ -111,9 +110,14 @@ public final class SetupScreen extends Screen {
 
     @Override
     protected Parent createRootNode() {
-        final ServerSettings currentSettings = new SettingsFileService()
-                .readSettings(appPaths.getConfigDirectory().resolve("server.json"))
-                .getValue();
+        final OperationResult<ServerSettings> settingsResult = setupService.loadSettings();
+        if (settingsResult.isFailure()) {
+            // The form shows the defaults, and saving fails with the same error, so the file stays.
+            errorReporter.reportError(settingsResult.getError());
+        }
+        final ServerSettings currentSettings = settingsResult.isSuccess()
+                ? settingsResult.getValue()
+                : ServerSettings.defaultSettings();
         final OperationResult<String> storedKeyResult = new EnvFileService()
                 .readCurseForgeApiKey(appPaths.getDataDirectory().resolve(".env"));
         final boolean isKeyStored = storedKeyResult.isSuccess()

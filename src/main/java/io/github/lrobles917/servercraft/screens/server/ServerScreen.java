@@ -25,6 +25,8 @@ import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.profile.ProfileStoreService;
+import io.github.lrobles917.servercraft.profile.ServerProfile;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
 import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
 import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
@@ -46,7 +48,6 @@ import io.github.lrobles917.servercraft.server.VoiceChatAddressService;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
-import io.github.lrobles917.servercraft.settings.SettingsFileService;
 import io.github.lrobles917.servercraft.ui.ThemeSwitcher;
 import javafx.animation.KeyFrame;
 import javafx.animation.PauseTransition;
@@ -102,12 +103,11 @@ public final class ServerScreen extends Screen {
     private final CommandRunner commandRunner = new ProcessCommandRunner();
     private final ContainerRuntimeService runtimeService =
             new ContainerRuntimeService(commandRunner);
-    private final SettingsFileService settingsFileService = new SettingsFileService();
     private final MemoryAllocationService memoryService =
             MemoryAllocationService.createForThisComputer(commandRunner);
     private final EnvFileService envFileService = new EnvFileService();
     private final PlayitKeyFileService playitKeyFileService = new PlayitKeyFileService();
-    private final HostPaths hostPaths;
+    private final ProfileStoreService profileStore;
     private final MemoryControl memoryControl;
     private final PackResolutionService packResolutionService;
     private final BootStartService bootStartService;
@@ -155,10 +155,10 @@ public final class ServerScreen extends Screen {
         this.errorReporter = errorReporter;
         this.openSetup = openSetup;
         this.themeSwitcher = themeSwitcher;
-        this.hostPaths = new HostPaths(appPaths.getDataDirectory(), appPaths.getCacheDirectory());
+        this.profileStore = new ProfileStoreService(appPaths);
         this.memoryControl = new MemoryControl(
                 new ServerMemoryService(
-                        appPaths.getConfigDirectory().resolve("server.json"), memoryService,
+                        profileStore, memoryService,
                         BuiltInPackSource.getPackDefinition().memoryGuidance(), System.getenv()),
                 backgroundTaskRunner,
                 errorReporter);
@@ -317,9 +317,10 @@ public final class ServerScreen extends Screen {
      * Shows what friends type, from the settings; without one, says how to get one.
      */
     private void refreshShareAddress() {
-        backgroundTaskRunner.runInBackground(() -> readSettings().map(settings -> new ShareInfo(
-                settings.tunnelAddresses().gameAddress(),
-                playitKeyFileService.isKeyStored(hostPaths.getPlayitSecretKeyFile()))), shareResult -> {
+        backgroundTaskRunner.runInBackground(() -> profileStore.loadActiveProfile().map(activeProfile -> new ShareInfo(
+                activeProfile.settings().tunnelAddresses().gameAddress(),
+                playitKeyFileService.isKeyStored(
+                        profileStore.getHostPaths(activeProfile).getPlayitSecretKeyFile()))), shareResult -> {
             if (shareResult.isFailure()) {
                 return;
             }
@@ -520,7 +521,7 @@ public final class ServerScreen extends Screen {
         setStartInProgress(true);
         final Optional<Integer> pendingMemoryChoice = memoryControl.takePendingChoice();
         final ServerMemoryService memoryChoiceService = new ServerMemoryService(
-                appPaths.getConfigDirectory().resolve("server.json"), memoryService,
+                profileStore, memoryService,
                 BuiltInPackSource.getPackDefinition().memoryGuidance(), System.getenv());
         backgroundTaskRunner.runInBackground(() -> {
             if (pendingMemoryChoice.isPresent()) {
@@ -529,14 +530,16 @@ public final class ServerScreen extends Screen {
                     return OperationResult.failure(saveResult.getError());
                 }
             }
-            final OperationResult<ServerSettings> settingsResult = readSettings();
-            if (settingsResult.isFailure()) {
-                return OperationResult.failure(settingsResult.getError());
+            // Read once here and carried through, so the check, the files and the start are all
+            // the same server's.
+            final OperationResult<ServerProfile> profileResult = profileStore.loadActiveProfile();
+            if (profileResult.isFailure()) {
+                return OperationResult.failure(profileResult.getError());
             }
-            final ServerSettings settings = settingsResult.getValue();
+            final ServerProfile activeProfile = profileResult.getValue();
             return new PreflightService(runtimeService, envFileService, memoryService, packResolutionService)
-                    .runPreflight(settings, hostPaths)
-                    .map(preflightReport -> new StartCheck(settings, preflightReport));
+                    .runPreflight(activeProfile.settings(), profileStore.getHostPaths(activeProfile))
+                    .map(preflightReport -> new StartCheck(activeProfile, preflightReport));
         }, startCheckResult -> {
             if (startCheckResult.isFailure()) {
                 setStartInProgress(false);
@@ -553,7 +556,7 @@ public final class ServerScreen extends Screen {
                 setStartInProgress(false);
                 return;
             }
-            proceedToStart(startCheckResult.getValue().settings());
+            proceedToStart(startCheckResult.getValue().profile());
         });
     }
 
@@ -564,10 +567,10 @@ public final class ServerScreen extends Screen {
     }
 
     /**
-     * The settings Start read and what preflight found, carried from the background
+     * The server Start read and what preflight found, carried from the background
      * check to the confirmation on the UI thread.
      */
-    private record StartCheck(ServerSettings settings, PreflightReport preflightReport) {
+    private record StartCheck(ServerProfile profile, PreflightReport preflightReport) {
     }
 
     private boolean confirmWarnings(final PreflightReport preflightReport) {
@@ -585,7 +588,9 @@ public final class ServerScreen extends Screen {
         return confirmDialog.showAndWait().filter(answer -> answer == ButtonType.YES).isPresent();
     }
 
-    private void proceedToStart(final ServerSettings settings) {
+    private void proceedToStart(final ServerProfile profile) {
+        final ServerSettings settings = profile.settings();
+        final HostPaths hostPaths = profileStore.getHostPaths(profile);
         final String runtimeBinary = composeCommand.isEmpty() ? "" : composeCommand.getFirst();
         backgroundTaskRunner.runInBackground(() -> {
             final OperationResult<String> keyResult =
@@ -679,15 +684,16 @@ public final class ServerScreen extends Screen {
             return;
         }
         whitelistAppliedForThisRun = true;
-        final OperationResult<ServerSettings> settingsResult = readSettings();
-        if (settingsResult.isFailure()) {
-            errorReporter.reportError(settingsResult.getError());
+        final OperationResult<ServerProfile> profileResult = profileStore.loadActiveProfile();
+        if (profileResult.isFailure()) {
+            errorReporter.reportError(profileResult.getError());
             return;
         }
-        final ServerSettings settings = settingsResult.getValue();
+        final ServerProfile activeProfile = profileResult.getValue();
+        final ServerSettings settings = activeProfile.settings();
         final ContainerCommandService commandService = containerCommands();
         final PlayerListSyncService syncService = new PlayerListSyncService(
-                hostPaths.getServerWorldDirectory(), commandService::sendConsoleCommand);
+                profileStore.getHostPaths(activeProfile).serverWorldDirectory(), commandService::sendConsoleCommand);
         runCommand(() -> syncService.syncPlayerLists(settings.whitelistedPlayers(), settings.operators()),
                 commandReports -> {
                     if (commandReports.isEmpty()) {
@@ -737,15 +743,11 @@ public final class ServerScreen extends Screen {
 
     private ContainerCommandService containerCommands() {
         return new ContainerCommandService(
-                commandRunner, composeCommand, hostPaths.serverDataDirectory().resolve("compose.yaml"));
+                commandRunner, composeCommand, appPaths.getDataDirectory().resolve("compose.yaml"));
     }
 
     private ServerStatusService statusService() {
-        return new ServerStatusService(appPaths, containerCommands());
-    }
-
-    private OperationResult<ServerSettings> readSettings() {
-        return settingsFileService.readSettings(appPaths.getConfigDirectory().resolve("server.json"));
+        return new ServerStatusService(profileStore, containerCommands());
     }
 
     private void startLogTailer() {

@@ -10,7 +10,8 @@ public enum HeadlessCommand {
     DOWN("down"),
     STATUS("status"),
     LOGS("logs"),
-    BACKUP("backup");
+    BACKUP("backup"),
+    PROFILES("profiles");
 
     private final String commandLineName;
 
