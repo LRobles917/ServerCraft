@@ -2,14 +2,16 @@
 
 For the person who runs the server: how to install ServerCraft, start the Vault Hunters
 Third Edition Remastered server, and update or remove it. You don't need Java or a copy
-of the pack. Your friends follow the other guide, `JOINING.md`.
+of the pack. Your friends follow the
+[joining guide](https://github.com/LRobles917/ServerCraft/blob/main/docs/joining.md).
 
 ## What you need
 
 - A 64-bit PC with Windows 10 or 11, or Linux. There is a Mac version (Apple Silicon
   only), but nobody has tried it on a real Mac yet.
 - 16 GB of RAM or more, and about 10 GB of free disk space.
-- The installer for your computer:
+- The installer for your computer, from the
+  [latest release](https://github.com/LRobles917/ServerCraft/releases/latest):
 
 | Your computer | File |
 | --- | --- |
@@ -40,12 +42,24 @@ and open it once.
 ## 2. Install ServerCraft
 
 The installers aren't signed (that costs money every year), so Windows and macOS warn you
-the first time. Only continue with a file you got directly from the person you know.
+the first time. Only continue with a file you downloaded from
+[ServerCraft's releases page](https://github.com/LRobles917/ServerCraft/releases).
+
+To check that the download is intact, run the command for your system in the folder it is
+in. The result must match the file's line in `SHA256SUMS`, on the same page (capital
+letters don't matter).
+
+```
+Get-FileHash ServerCraft-*.msi       # Windows, in PowerShell
+sha256sum ServerCraft-*              # Linux
+shasum -a 256 ServerCraft-*.dmg      # Mac
+```
 
 **Windows:** open the `.msi`. If a blue **Windows protected your PC** box appears, choose
 **More info → Run anyway**. It doesn't ask for an administrator. ServerCraft is then in the
 Start menu and on the desktop. If Windows blocks it with no way to continue, Smart App
-Control is on; tell the person who sent you the file.
+Control is on. It can't make an exception for one app, so ServerCraft can't be installed
+while it is on.
 
 **Linux:** double-click the file, or in a terminal, from the folder it is in:
 
@@ -67,7 +81,8 @@ Open ServerCraft and fill in:
 2. **Whitelist:** the exact Minecraft names of everyone who may join, you included.
 3. **Operators:** who may run commands in the game.
 4. **Play over the internet:** needed when friends aren't on your network. The steps are at
-   the end of `JOINING.md`, under *For the host*.
+   the end of the joining guide, under
+   [For the host](https://github.com/LRobles917/ServerCraft/blob/main/docs/joining.md#for-the-host).
 5. **Advanced: use my CurseForge instance:** leave it empty. The pack is built in. Choose
    your CurseForge profile's folder only if you added mods the server should have too;
    ServerCraft asks about each one it doesn't know when you save.
@@ -102,7 +117,8 @@ when this PC boots**).
 ## Windows test checklist
 
 ServerCraft hasn't been tried on a real Windows PC with Docker Desktop yet. If you are the
-first, please note which of these work, and send a screenshot of anything that doesn't:
+first, please [open an issue](https://github.com/LRobles917/ServerCraft/issues/new) saying which of these work,
+with a screenshot of anything that doesn't:
 
 - [ ] The installer runs, and ServerCraft opens from the Start menu.
 - [ ] With Docker Desktop closed, **Start** explains what is wrong.
@@ -113,5 +129,6 @@ first, please note which of these work, and send a screenshot of anything that d
 - [ ] **Stop** works, and the world is still there after the next **Start**.
 - [ ] With **Start when I log in** ticked, the server is back after a restart and login.
 
-If something fails, also send `%APPDATA%\ServerCraft\logs`. Never send the `.env` file or
-`playit-secret-key`: they hold your keys.
+If something fails, also attach the log from `%APPDATA%\ServerCraft\logs`. Issues are public,
+and the log can show your Windows user name in folder paths, so read it first. Never post
+the `.env` file or `playit-secret-key`: they hold your keys.

@@ -18,7 +18,7 @@ instance reading), #4 (settings + Compose generation), #5 (the window: setup and
 server screens), #10 (the RAM control), #8 (friends over the internet: playit.gg
 tunnel, joining guide, start at boot), #19 (installers), #21 (CurseForge download
 redirect) and #23 (sorting added mods) done.** The work items are
-GitHub issues #1–#11, #19, #21 and #23 in `LRobles917/ServerCraft` (private). The repo root is the Gradle
+GitHub issues #1–#11, #19, #21 and #23 in `LRobles917/ServerCraft` (public). The repo root is the Gradle
 project: `./servercraft.sh` opens the window, or runs `--headless
 <up|down|status|logs|backup>` (backup arrives with #6); core types live in
 `io.github.lrobles917.servercraft.core`,
@@ -185,7 +185,7 @@ message plus a log entry.
 ## Git, issues and PRs
 
 - Project suffix: **`-sc`**. Work is tracked as GitHub issues in `LRobles917/ServerCraft`
-  (private).
+  (public).
 - Planning starts with the issues: check the existing ones and create an issue for every
   work item that lacks one, before any branch or worktree is made. Issue titles start with
   `#<issue> ` (e.g. `#3 Read the CurseForge instance`). Create the issue, then add the
