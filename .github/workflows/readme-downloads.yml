@@ -1,0 +1,51 @@
+# Points the README's downloads at the newest release as soon as it is published. It asks
+# GitHub which release is the latest, so drafts and pre-releases change nothing. On a pull
+# request that touches these files it only shows what it would change.
+name: README downloads
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/readme-downloads.yml
+      - packaging/update-readme-downloads.sh
+      - README.md
+
+permissions:
+  contents: write
+
+concurrency:
+  group: readme-downloads-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+
+jobs:
+  update:
+    name: Update the README
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # A release event would check out the tag; the commit has to go on top of main.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+      - name: Point the README at the latest release
+        run: |
+          RELEASE_TAG=$(gh release view --json tagName --jq .tagName)
+          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/release-files"
+          packaging/update-readme-downloads.sh "$RELEASE_TAG" README.md < "$RUNNER_TEMP/release-files"
+          git diff -- README.md
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+      - name: Commit it to main
+        if: github.event_name != 'pull_request'
+        run: |
+          if git diff --quiet -- README.md; then
+              echo "The README already points at $RELEASE_TAG."
+              exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Point the README's downloads at $RELEASE_TAG" -- README.md
+          git push origin HEAD:main
