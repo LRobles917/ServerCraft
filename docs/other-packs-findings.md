@@ -19,7 +19,8 @@ Hunters. Only the type, the versions and the Java image change.
 | Memory used by the container | 7.9 of 8 GiB | 6.4 of 7 GB | 2.7 of 4 GB |
 | Clean stop, world saved | Yes, 20 s | Yes | Yes, 11 s |
 
-**Not tested:** joining any of them from a client, and Quilt.
+**Not tested:** joining any of them from a client. Quilt 0.30.2 and Forge 36.2.42 on Minecraft
+1.16.5 (Java 8) were started later, in #40.
 
 ## Settings for each loader
 
@@ -28,7 +29,7 @@ Hunters. Only the type, the versions and the Java image change.
 | Forge | `FORGE` | `FORGE_VERSION` |
 | NeoForge | `NEOFORGE` | `NEOFORGE_VERSION` |
 | Fabric | `FABRIC` | `FABRIC_LOADER_VERSION` |
-| Quilt (from the image's docs, not run) | `QUILT` | `QUILT_LOADER_VERSION` |
+| Quilt (run in #40) | `QUILT` | `QUILT_LOADER_VERSION` |
 
 ## Memory: heap + 2 GB is too tight for a big pack
 
