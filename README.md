@@ -10,16 +10,16 @@ Minecraft server on your own PC, so your friends can join over the internet.
 
 ## Downloads
 
-Latest version: **1.0.2**
+Latest version: **1.0.3**
 
 | Platform | Download | Tested? |
 | --- | --- | --- |
-| Windows 10 and 11 (64-bit) | [ServerCraft-1.0.2-windows-x64.msi](https://github.com/LRobles917/ServerCraft/releases/download/v1.0.2/ServerCraft-1.0.2-windows-x64.msi) | Installs and opens in automated checks. Hosting on Windows isn't fully tested yet. |
-| Fedora and similar (x86_64) | [ServerCraft-1.0.2-linux-x86_64.rpm](https://github.com/LRobles917/ServerCraft/releases/download/v1.0.2/ServerCraft-1.0.2-linux-x86_64.rpm) | Hosting works on Fedora with Podman. |
-| Ubuntu, Debian, Mint (amd64) | [ServerCraft-1.0.2-linux-amd64.deb](https://github.com/LRobles917/ServerCraft/releases/download/v1.0.2/ServerCraft-1.0.2-linux-amd64.deb) | Installs and opens in automated checks on Ubuntu 22.04 and 26.04, and on Debian 12. |
-| Mac with Apple Silicon | [ServerCraft-1.0.2-macos-arm64.dmg](https://github.com/LRobles917/ServerCraft/releases/download/v1.0.2/ServerCraft-1.0.2-macos-arm64.dmg) | Not on a real Mac yet. There is no Intel version. |
+| Windows 10 and 11 (64-bit) | [ServerCraft-1.0.3-windows-x64.msi](https://github.com/LRobles917/ServerCraft/releases/download/v1.0.3/ServerCraft-1.0.3-windows-x64.msi) | Installs and opens in automated checks. Hosting on Windows isn't fully tested yet. |
+| Fedora and similar (x86_64) | [ServerCraft-1.0.3-linux-x86_64.rpm](https://github.com/LRobles917/ServerCraft/releases/download/v1.0.3/ServerCraft-1.0.3-linux-x86_64.rpm) | Hosting works on Fedora with Podman. |
+| Ubuntu, Debian, Mint (amd64) | [ServerCraft-1.0.3-linux-amd64.deb](https://github.com/LRobles917/ServerCraft/releases/download/v1.0.3/ServerCraft-1.0.3-linux-amd64.deb) | Installs and opens in automated checks on Ubuntu 22.04 and 26.04, and on Debian 12. |
+| Mac with Apple Silicon | [ServerCraft-1.0.3-macos-arm64.dmg](https://github.com/LRobles917/ServerCraft/releases/download/v1.0.3/ServerCraft-1.0.3-macos-arm64.dmg) | Not on a real Mac yet. There is no Intel version. |
 
-Checksums are in [SHA256SUMS](https://github.com/LRobles917/ServerCraft/releases/download/v1.0.2/SHA256SUMS),
+Checksums are in [SHA256SUMS](https://github.com/LRobles917/ServerCraft/releases/download/v1.0.3/SHA256SUMS),
 and every version is on the [releases page](https://github.com/LRobles917/ServerCraft/releases).
 
 The installers aren't signed, so Windows and macOS warn you the first time you open one.
