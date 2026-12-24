@@ -25,12 +25,12 @@ import io.github.lrobles917.servercraft.json.JsonParser;
 import io.github.lrobles917.servercraft.json.JsonString;
 import io.github.lrobles917.servercraft.json.JsonSyntaxException;
 import io.github.lrobles917.servercraft.json.JsonValue;
-import io.github.lrobles917.servercraft.pack.PackProfile;
+import io.github.lrobles917.servercraft.pack.PackDefinition;
 
 /**
  * Downloads the pack team's official server-files zip by numeric file ID and checks it
  * against the SHA-1 CurseForge records — the zip is what the generated compose mounts
- * as {@code GENERIC_PACK}. A cached download is verified against the profile's known
+ * as {@code GENERIC_PACK}. A cached download is verified against the pack's known
  * hash without any network round trip; only a missing or mismatching file is fetched
  * (or re-fetched).
  */
@@ -42,6 +42,9 @@ public final class CurseForgeFileService implements Service {
     public static final URI DEFAULT_API_BASE = URI.create("https://api.curseforge.com");
 
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
+
+    /** Server files can be 2 GB, which takes a slow connection more than an hour. */
+    private static final Duration DOWNLOAD_TIMEOUT = Duration.ofHours(3);
 
     private final URI apiBaseUrl;
     private final String apiKey;
@@ -80,23 +83,23 @@ public final class CurseForgeFileService implements Service {
      * Makes sure the server-files zip is in the cache, verified: it is downloaded by its
      * numeric file ID unless a cached copy already matches its SHA-1.
      *
-     * @param pack                the pack profile, carrying the zip's file ID and known
+     * @param pack                the pack, carrying the zip's file ID and known
      *                            SHA-1 when ServerCraft has one
      * @param serverCacheDirectory the per-OS cache directory
      * @return the verified zip's path, or a readable error; never throws
      */
     public OperationResult<Path> ensureServerFilesZip(
-            final PackProfile pack, final Path serverCacheDirectory) {
+            final PackDefinition pack, final Path serverCacheDirectory) {
         Objects.requireNonNull(pack, "pack");
         Objects.requireNonNull(serverCacheDirectory, "serverCacheDirectory");
         final Path zipFile = serverCacheDirectory.resolve("downloads")
-                .resolve(String.valueOf(pack.serverFilesFileId()))
+                .resolve(String.valueOf(pack.serverFiles().fileId()))
                 .resolve("server-files.zip");
-        if (Files.isRegularFile(zipFile) && pack.serverFilesSha1().isPresent()) {
-            return verifyExistingFile(zipFile, pack.serverFilesSha1().get());
+        if (Files.isRegularFile(zipFile) && pack.serverFiles().sha1().isPresent()) {
+            return verifyExistingFile(zipFile, pack.serverFiles().sha1().get());
         }
         final OperationResult<FileDownload> downloadResult =
-                fetchFileDownload(pack.packProjectId(), pack.serverFilesFileId());
+                fetchFileDownload(pack.packProjectId(), pack.serverFiles().fileId());
         if (downloadResult.isFailure()) {
             return OperationResult.failure(downloadResult.getError());
         }
@@ -151,7 +154,7 @@ public final class CurseForgeFileService implements Service {
                     "No such CurseForge file",
                     "CurseForge has no file " + fileId + " in project " + projectId + ".",
                     "GET /v1/mods/" + projectId + "/files/" + fileId,
-                    "The pack profile may name an outdated file; update ServerCraft."));
+                    "The pack may name an outdated file; update ServerCraft."));
             default -> OperationResult.failure(new UserFacingError(
                     "CurseForge could not be used",
                     "CurseForge answered HTTP " + fileInfoResponse.statusCode() + ".",
@@ -224,7 +227,7 @@ public final class CurseForgeFileService implements Service {
             Files.createDirectories(zipFile.getParent());
             final HttpRequest downloadRequest = HttpRequest.newBuilder()
                     .uri(download.downloadUrl())
-                    .timeout(Duration.ofMinutes(10))
+                    .timeout(DOWNLOAD_TIMEOUT)
                     .GET()
                     .build();
             final HttpResponse<Path> downloadResponse =
@@ -244,7 +247,7 @@ public final class CurseForgeFileService implements Service {
                         "The server-files zip did not arrive intact",
                         "The downloaded file does not match the SHA-1 CurseForge records.",
                         download.downloadUrl() + ": expected " + download.sha1() + ", found " + actualSha1,
-                        "Try again; a flaky connection can corrupt a 297 MB download."));
+                        "Try again; a flaky connection can corrupt a large download."));
             }
             Files.move(partialFile, zipFile, StandardCopyOption.REPLACE_EXISTING);
             return OperationResult.success(zipFile);

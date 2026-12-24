@@ -13,6 +13,7 @@ import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.MemoryConcern;
+import io.github.lrobles917.servercraft.settings.MemoryGuidance;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.SettingsFileService;
 
@@ -26,20 +27,24 @@ public final class ServerMemoryService implements Service {
     private final Path settingsFile;
     private final SettingsFileService settingsFileService;
     private final MemoryAllocationService memoryService;
+    private final MemoryGuidance memoryGuidance;
     private final Map<String, String> environment;
 
     /**
-     * @param settingsFile  the settings file the choice is saved in
-     * @param memoryService the RAM rules
-     * @param environment   the process environment, for {@code SERVERCRAFT_MEMORY}
+     * @param settingsFile   the settings file the choice is saved in
+     * @param memoryService  the RAM rules
+     * @param memoryGuidance how much RAM the server's pack wants
+     * @param environment    the process environment, for {@code SERVERCRAFT_MEMORY}
      */
     public ServerMemoryService(
             final Path settingsFile,
             final MemoryAllocationService memoryService,
+            final MemoryGuidance memoryGuidance,
             final Map<String, String> environment) {
         this.settingsFile = Objects.requireNonNull(settingsFile, "settingsFile");
         this.settingsFileService = new SettingsFileService();
         this.memoryService = Objects.requireNonNull(memoryService, "memoryService");
+        this.memoryGuidance = Objects.requireNonNull(memoryGuidance, "memoryGuidance");
         this.environment = Map.copyOf(Objects.requireNonNull(environment, "environment"));
     }
 
@@ -52,7 +57,7 @@ public final class ServerMemoryService implements Service {
             return OperationResult.failure(settingsResult.getError());
         }
         final OperationResult<MemoryAllocation> memoryResult = memoryService.resolveMemoryAllocation(
-                settingsResult.getValue().memoryGigabytes(), environment, OptionalInt.empty());
+                settingsResult.getValue().memoryGigabytes(), environment, OptionalInt.empty(), memoryGuidance);
         if (memoryResult.isFailure()) {
             return OperationResult.failure(memoryResult.getError());
         }
@@ -69,7 +74,7 @@ public final class ServerMemoryService implements Service {
      * @return the warnings for it on this machine now, ready to show; empty when fine
      */
     public List<String> findConcernMessages(final int gigabytes) {
-        return memoryService.findMemoryConcerns(gigabytes).stream()
+        return memoryService.findMemoryConcerns(gigabytes, memoryGuidance).stream()
                 .map(MemoryConcern::message)
                 .toList();
     }

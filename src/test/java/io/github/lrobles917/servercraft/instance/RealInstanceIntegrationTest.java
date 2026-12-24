@@ -10,12 +10,12 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
-import io.github.lrobles917.servercraft.pack.BuiltInPackProfileService;
+import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
 import io.github.lrobles917.servercraft.pack.ModClassification;
 import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.ModReference;
 import io.github.lrobles917.servercraft.pack.ModSide;
-import io.github.lrobles917.servercraft.pack.PackProfile;
+import io.github.lrobles917.servercraft.pack.PackDefinition;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
@@ -83,37 +83,37 @@ class RealInstanceIntegrationTest {
     }
 
     /**
-     * With no instance at all, the built-in profile alone gives the same server: every
-     * value the reader found in the instance matches the checked-in profile.
+     * With no instance at all, the built-in pack alone gives the same server: every
+     * value the reader found in the instance matches the checked-in pack.
      */
     @Test
-    void theBuiltInProfileAloneGivesTheSameServer() {
+    void theBuiltInPackAloneGivesTheSameServer() {
         final Path instanceDirectory = getInstanceDirectory();
         Assumptions.assumeTrue(
                 Files.isRegularFile(instanceDirectory.resolve(InstanceReaderService.INSTANCE_FILE_NAME)),
                 "the real CurseForge instance is not present on this machine");
 
-        final OperationResult<PackProfile> profileResult = new BuiltInPackProfileService().getPackProfile();
+        final OperationResult<PackDefinition> packResult = new BuiltInPackSource().loadPackDefinition();
         final OperationResult<InstanceInfo> instanceResult =
                 new InstanceReaderService(instanceDirectory).readInstance();
-        assertTrue(profileResult.isSuccess());
+        assertTrue(packResult.isSuccess());
         assertTrue(instanceResult.isSuccess());
 
-        final PackProfile profile = profileResult.getValue();
+        final PackDefinition pack = packResult.getValue();
         final InstanceInfo instance = instanceResult.getValue();
-        assertEquals(profile.packProjectId(), instance.packProjectId());
-        assertEquals(profile.packFileId(), instance.packFileId());
-        assertEquals(profile.serverFilesFileId(), instance.serverFilesFileId());
-        assertEquals(profile.packName(), instance.packName());
-        assertEquals(profile.packVersion(), instance.packVersion());
-        assertEquals(profile.minecraftVersion(), instance.minecraftVersion());
-        assertEquals(profile.forgeVersion(), instance.forgeVersion());
-        // The profile's both-sides mods are exactly the instance's "both" mods.
+        assertEquals(pack.packProjectId(), instance.packProjectId());
+        assertEquals(pack.packFileId(), instance.packFileId());
+        assertEquals(pack.serverFiles().fileId(), instance.serverFilesFileId());
+        assertEquals(pack.packName(), instance.packName());
+        assertEquals(pack.packVersion(), instance.packVersion());
+        assertEquals(pack.minecraftVersion(), instance.minecraftVersion());
+        assertEquals(pack.modLoaderVersion(), instance.forgeVersion());
+        // The pack's both-sides mods are exactly the instance's "both" mods.
         final OperationResult<ModClassification> classificationResult =
                 new ModClassificationService().classifyAll(instance.addedMods());
         assertTrue(classificationResult.isSuccess());
         assertEquals(
-                profile.bothSidesMods().stream().map(ModReference::projectId).collect(Collectors.toSet()),
+                pack.bothSidesMods().stream().map(ModReference::projectId).collect(Collectors.toSet()),
                 classificationResult.getValue()
                         .getModsForSide(ModSide.BOTH)
                         .stream().map(ModReference::projectId).collect(Collectors.toSet()));

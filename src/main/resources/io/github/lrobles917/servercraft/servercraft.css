@@ -215,37 +215,6 @@
     -fx-padding: 10 24 10 24;
 }
 
-.option-card {
-    -fx-background-color: -sc-surface;
-    -fx-background-radius: 8;
-    -fx-border-color: -sc-border;
-    -fx-border-width: 2;
-    -fx-border-radius: 8;
-    -fx-padding: 10 12 10 12;
-    -fx-alignment: top-left;
-    -fx-cursor: hand;
-}
-
-.option-card:hover {
-    -fx-border-color: -sc-border-hover;
-}
-
-.option-card:selected,
-.option-card:selected:hover {
-    -fx-background-color: -sc-surface-selected;
-    -fx-border-color: -sc-accent;
-}
-
-.option-title {
-    -fx-text-fill: -sc-text;
-    -fx-font-weight: bold;
-}
-
-.option-detail {
-    -fx-text-fill: -sc-muted;
-    -fx-font-size: 12.5px;
-}
-
 .advanced-pane > .title {
     -fx-background-color: -sc-surface;
     -fx-background-radius: 10;

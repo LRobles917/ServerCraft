@@ -47,7 +47,7 @@ class GeneratedServerFilesIntegrationTest {
         final ResolvedPack pack = packResult.getValue();
 
         final MemoryAllocation memory =
-                MemoryAllocationService.createForThisComputer(new ProcessCommandRunner()).suggestMemoryAllocation().getValue();
+                MemoryAllocationService.createForThisComputer(new ProcessCommandRunner()).suggestMemoryAllocation(pack.definition().memoryGuidance()).getValue();
         final HostPaths hostPaths = new HostPaths(
                 generationDirectory, AppPathsService.forCurrentSystem().getCacheDirectory());
         final boolean linuxHost = System.getProperty("os.name", "")
@@ -76,13 +76,13 @@ class GeneratedServerFilesIntegrationTest {
         writeTheEnvFileForTheLiveBoot(generationDirectory);
 
         // When the spike's cached zip is already on this machine, verify it against the
-        // profile's SHA-1 — the same check the app runs before every start.
+        // pack's SHA-1 — the same check the app runs before every start.
         final Path cachedZip = hostPaths.serverCacheDirectory()
-                .resolve("downloads").resolve(String.valueOf(pack.profile().serverFilesFileId()))
+                .resolve("downloads").resolve(String.valueOf(pack.definition().serverFiles().fileId()))
                 .resolve("server-files.zip");
         if (Files.isRegularFile(cachedZip)) {
             final OperationResult<Path> zipResult = new CurseForgeFileService("unused-for-a-cached-file")
-                    .ensureServerFilesZip(pack.profile(), hostPaths.serverCacheDirectory());
+                    .ensureServerFilesZip(pack.definition(), hostPaths.serverCacheDirectory());
             assertTrue(zipResult.isSuccess(), () -> zipResult.isFailure()
                     ? zipResult.getError().toString() : "unexpected failure");
         }

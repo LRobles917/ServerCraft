@@ -14,7 +14,9 @@ import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Sleeper;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.download.CurseForgeFileService;
+import io.github.lrobles917.servercraft.pack.PackDefinition;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
+import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
 import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
@@ -186,6 +188,13 @@ public final class HeadlessMain {
             printError(output, commandsResult.getError());
             return 1;
         }
+        final OperationResult<ResolvedPack> packResult =
+                packResolutionService.resolvePack(settings.instanceDirectory());
+        if (packResult.isFailure()) {
+            printError(output, packResult.getError());
+            return 1;
+        }
+        final PackDefinition pack = packResult.getValue().definition();
         final OperationResult<MemoryAllocation> memoryResult = new StartPreparationService(
                 hostPaths,
                 new ComposeWriterService(isLinux()),
@@ -205,7 +214,7 @@ public final class HeadlessMain {
                 HostNameResolver.createSystemResolver(),
                 commandRunner,
                 commandsResult.getValue().getRuntimeBinary())
-                .applyVoiceTunnelAddress(settings.tunnelAddresses().voiceAddress());
+                .applyVoiceTunnelAddress(pack.hasVoiceChat(), settings.tunnelAddresses().voiceAddress());
         if (voiceResult.isFailure()) {
             printWarning(output, voiceResult.getError());
         } else if (!voiceResult.getValue().isBlank()) {
@@ -217,11 +226,7 @@ public final class HeadlessMain {
         final OperationResult<?> zipResult = keyResult.isFailure()
                 ? OperationResult.failure(keyResult.getError())
                 : keyResult.flatMap(storedKey -> new CurseForgeFileService(storedKey)
-                        .ensureServerFilesZip(
-                                packResolutionService
-                                        .resolvePack(settings.instanceDirectory())
-                                        .getValue().profile(),
-                                hostPaths.serverCacheDirectory()));
+                        .ensureServerFilesZip(pack, hostPaths.serverCacheDirectory()));
         if (zipResult.isFailure()) {
             printError(output, zipResult.getError());
             return 1;

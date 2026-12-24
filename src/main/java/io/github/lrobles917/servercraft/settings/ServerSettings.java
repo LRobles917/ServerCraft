@@ -8,7 +8,7 @@ import java.util.Optional;
 /**
  * One server definition, as the owner sets it in the setup screen (#5) and ServerCraft
  * turns into {@code compose.yaml} and {@code .env} (#4). The pack itself is not in here:
- * it comes from the built-in pack profile plus the optional instance below, resolved by
+ * it comes from the built-in pack plus the optional instance below, resolved by
  * {@code PackResolutionService}.
  *
  * @param instanceDirectory  the owner's CurseForge instance, whose added mods are picked
@@ -40,9 +40,9 @@ public record ServerSettings(
         TunnelAddresses tunnelAddresses) {
 
     /**
-     * The MOTD a fresh server starts with.
+     * The pack a fresh install starts with, for its default name in the server list.
      */
-    public static final String DEFAULT_MOTD = "A Vault Hunters Third Edition Remastered server";
+    private static final String DEFAULT_PACK_NAME = "Vault Hunters Third Edition Remastered";
 
     public ServerSettings {
         instanceDirectory = Objects.requireNonNull(instanceDirectory, "instanceDirectory");
@@ -94,6 +94,17 @@ public record ServerSettings(
     }
 
     /**
+     * @param packName the server's pack
+     * @return the name in the server list for a server nobody has named, e.g.
+     *         "A Vault Hunters Third Edition Remastered server"
+     */
+    public static String createDefaultMotd(final String packName) {
+        Objects.requireNonNull(packName, "packName");
+        final boolean startsWithVowel = !packName.isEmpty() && "AEIOUaeiou".indexOf(packName.charAt(0)) >= 0;
+        return (startsWithVowel ? "An " : "A ") + packName + " server";
+    }
+
+    /**
      * @return the settings a fresh install starts from: Sky Vaults, standard ports, auto
      *         memory, no instance, no players yet
      */
@@ -104,7 +115,7 @@ public record ServerSettings(
                 WorldType.SKY_VAULTS,
                 25565,
                 24454,
-                DEFAULT_MOTD,
+                createDefaultMotd(DEFAULT_PACK_NAME),
                 List.of(),
                 List.of(),
                 "normal",

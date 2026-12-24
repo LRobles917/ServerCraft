@@ -20,6 +20,7 @@ import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Screen;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.download.CurseForgeFileService;
+import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
@@ -152,7 +153,8 @@ public final class ServerScreen extends Screen {
         this.hostPaths = new HostPaths(appPaths.getDataDirectory(), appPaths.getCacheDirectory());
         this.memoryControl = new MemoryControl(
                 new ServerMemoryService(
-                        appPaths.getConfigDirectory().resolve("server.json"), memoryService, System.getenv()),
+                        appPaths.getConfigDirectory().resolve("server.json"), memoryService,
+                        BuiltInPackSource.getPackDefinition().memoryGuidance(), System.getenv()),
                 backgroundTaskRunner,
                 errorReporter);
         this.packResolutionService =
@@ -495,7 +497,8 @@ public final class ServerScreen extends Screen {
     private void startServer(final ActionEvent ignoredEvent) {
         final Optional<Integer> pendingMemoryChoice = memoryControl.takePendingChoice();
         final ServerMemoryService memoryChoiceService = new ServerMemoryService(
-                appPaths.getConfigDirectory().resolve("server.json"), memoryService, System.getenv());
+                appPaths.getConfigDirectory().resolve("server.json"), memoryService,
+                BuiltInPackSource.getPackDefinition().memoryGuidance(), System.getenv());
         backgroundTaskRunner.runInBackground(() -> {
             if (pendingMemoryChoice.isPresent()) {
                 final OperationResult<Void> saveResult = memoryChoiceService.saveMemoryChoice(pendingMemoryChoice);
@@ -571,7 +574,7 @@ public final class ServerScreen extends Screen {
             }
             final OperationResult<?> zipResult = new CurseForgeFileService(keyResult.getValue())
                     .ensureServerFilesZip(
-                            packResult.getValue().profile(), hostPaths.serverCacheDirectory());
+                            packResult.getValue().definition(), hostPaths.serverCacheDirectory());
             if (zipResult.isFailure()) {
                 return OperationResult.failure(zipResult.getError());
             }
@@ -585,7 +588,9 @@ public final class ServerScreen extends Screen {
             // A voice address that can't be set is a warning, never a reason not to start.
             final OperationResult<String> voiceResult = new VoiceChatAddressService(
                     hostPaths, HostNameResolver.createSystemResolver(), commandRunner, runtimeBinary)
-                    .applyVoiceTunnelAddress(settings.tunnelAddresses().voiceAddress());
+                    .applyVoiceTunnelAddress(
+                            packResult.getValue().definition().hasVoiceChat(),
+                            settings.tunnelAddresses().voiceAddress());
             final String voiceNote = voiceResult.isSuccess()
                     ? voiceResult.getValue()
                     : "\u26a0 " + voiceResult.getError().getErrorTitle() + ": "

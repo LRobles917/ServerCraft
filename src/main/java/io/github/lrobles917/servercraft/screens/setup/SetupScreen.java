@@ -27,7 +27,6 @@ import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
-import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Hyperlink;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
@@ -35,8 +34,6 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TitledPane;
-import javafx.scene.control.ToggleButton;
-import javafx.scene.control.ToggleGroup;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
@@ -49,7 +46,7 @@ import javafx.stage.DirectoryChooser;
 /**
  * The setup screen, shown on first run and from the server screen's Settings button.
  * Four sections: the user's own CurseForge API key; the server's name in the server
- * list and its world type (Sky Vaults by default); who can join (whitelist and
+ * list and its world type ({@link WorldTypeControl}, Sky Vaults by default); who can join (whitelist and
  * operators); and, optionally, play over the internet through playit.gg tunnels (#8):
  * the agent's secret key and the game and voice chat addresses. A collapsed Advanced
  * section takes the owner's optional CurseForge
@@ -74,7 +71,6 @@ public final class SetupScreen extends Screen {
 
     private final PasswordField apiKeyField = new PasswordField();
     private final TextField motdField = new TextField();
-    private final ToggleGroup worldTypeGroup = new ToggleGroup();
     private final TextArea whitelistField = new TextArea();
     private final TextArea operatorsField = new TextArea();
     private final TextField instanceDirectoryField = new TextField();
@@ -83,6 +79,7 @@ public final class SetupScreen extends Screen {
     private final TextField gameTunnelField = new TextField();
     private final TextField voiceTunnelField = new TextField();
     private final Label instanceCheckLabel = new Label();
+    private WorldTypeControl worldTypeControl;
 
     private String lastCheckedInstanceText = "";
 
@@ -196,18 +193,8 @@ public final class SetupScreen extends Screen {
         motdField.setText(currentSettings.motd());
         motdField.setPromptText("The server's name in the server list");
 
-        final ToggleButton skyVaultsButton = createWorldTypeOption(
-                "Sky Vaults", "The pack's skyblock world", WorldType.SKY_VAULTS);
-        final ToggleButton normalWorldButton = createWorldTypeOption(
-                "Normal world", "Standard overworld", WorldType.NORMAL);
-        (currentSettings.worldType() == WorldType.SKY_VAULTS ? skyVaultsButton : normalWorldButton)
-                .setSelected(true);
-        worldTypeGroup.selectedToggleProperty().addListener((observable, previousToggle, newToggle) -> {
-            if (newToggle == null && previousToggle != null) {
-                previousToggle.setSelected(true);
-            }
-        });
-        final HBox worldTypeRow = new HBox(10, skyVaultsButton, normalWorldButton);
+        worldTypeControl = new WorldTypeControl(
+                setupService.getPackDefinition().getOfferedWorldTypes(), currentSettings.worldType());
 
         final Label worldTypeNote = new Label("only used when the world is first created");
         worldTypeNote.getStyleClass().add("field-note");
@@ -217,28 +204,7 @@ public final class SetupScreen extends Screen {
                 createFieldLabel("Name in the server list"),
                 motdField,
                 worldTypeLabelRow,
-                worldTypeRow);
-    }
-
-    private ToggleButton createWorldTypeOption(
-            final String optionTitle, final String optionDetail, final WorldType worldType) {
-        final Label titleLabel = new Label(optionTitle);
-        titleLabel.getStyleClass().add("option-title");
-        final Label detailLabel = new Label(optionDetail);
-        detailLabel.getStyleClass().add("option-detail");
-        // No wrapping: a wrapped label inside a button is measured at almost no width,
-        // which made each option card hundreds of pixels tall.
-        final VBox optionContent = new VBox(3, titleLabel, detailLabel);
-
-        final ToggleButton optionButton = new ToggleButton();
-        optionButton.setGraphic(optionContent);
-        optionButton.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
-        optionButton.setUserData(worldType);
-        optionButton.setToggleGroup(worldTypeGroup);
-        optionButton.getStyleClass().add("option-card");
-        optionButton.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(optionButton, Priority.ALWAYS);
-        return optionButton;
+                worldTypeControl.getRootNode());
     }
 
     private VBox createPlayersSection(final ServerSettings currentSettings) {
@@ -434,9 +400,11 @@ public final class SetupScreen extends Screen {
     }
 
     private void saveSetup(final ServerSettings currentSettings) {
-        final WorldType chosenWorldType = worldTypeGroup.getSelectedToggle() == null
-                ? WorldType.SKY_VAULTS
-                : (WorldType) worldTypeGroup.getSelectedToggle().getUserData();
+        final OperationResult<WorldType> worldTypeResult = worldTypeControl.getChosenWorldType();
+        if (worldTypeResult.isFailure()) {
+            errorReporter.reportError(worldTypeResult.getError());
+            return;
+        }
         final String instanceDirectoryText = instanceDirectoryField.getText().trim();
         final String motdText = motdField.getText().trim();
         final List<String> whitelistedPlayers = splitLines(whitelistField.getText());
@@ -450,10 +418,12 @@ public final class SetupScreen extends Screen {
                 () -> setupService.saveSetup(new ServerSettings(
                         parseInstanceDirectory(instanceDirectoryText),
                         currentSettings.memoryGigabytes(),
-                        chosenWorldType,
+                        worldTypeResult.getValue(),
                         currentSettings.gamePort(),
                         currentSettings.voicePort(),
-                        motdText.isEmpty() ? ServerSettings.DEFAULT_MOTD : motdText,
+                        motdText.isEmpty()
+                                ? ServerSettings.createDefaultMotd(setupService.getPackDefinition().packName())
+                                : motdText,
                         whitelistedPlayers,
                         operators,
                         currentSettings.difficulty(),

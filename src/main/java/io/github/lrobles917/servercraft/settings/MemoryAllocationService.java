@@ -27,9 +27,10 @@ import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
  * suggestion, then 8 GB.
  *
  * <p>The suggestion reads {@code MemAvailable} from {@code /proc/meminfo} (not
- * {@code MemFree}: Linux counts reclaimable cache as available), subtracts 3 GB of
- * headroom for the desktop and the JVM's own ~1.1 GiB beyond the heap (measured in #1),
- * rounds down, and clamps to 4–12 GB.
+ * {@code MemFree}: Linux counts reclaimable cache as available), subtracts the room the
+ * container needs beyond the heap and 1 GB for the desktop, rounds down, and keeps within
+ * the pack's own range. Each pack says how much it wants ({@link MemoryGuidance}, #40):
+ * Vault Hunters gets 4 to 12 GB and a warning below 6 GB.
  *
  * <p>Windows and macOS have no {@code /proc/meminfo}. There the container engine runs in
  * a virtual machine with its own share of the PC's memory, so the suggestion and the "may
@@ -39,22 +40,13 @@ import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
 public final class MemoryAllocationService implements Service {
 
     /**
-     * Headroom subtracted from free memory before suggesting a heap.
+     * Free memory left for the desktop when suggesting a heap, besides what the container
+     * needs beyond the heap.
      */
-    static final int HEADROOM_GIGABYTES = 3;
+    static final int DESKTOP_HEADROOM_GIGABYTES = 1;
 
     /**
-     * The smallest heap worth giving Vault Hunters.
-     */
-    static final int MINIMUM_GIGABYTES = 4;
-
-    /**
-     * Above this a bigger heap mostly means longer GC pauses for a server this size.
-     */
-    static final int MAXIMUM_GIGABYTES = 12;
-
-    /**
-     * The fallback when free memory cannot be read.
+     * The fallback when free memory cannot be read, kept within the pack's range.
      */
     static final int FALLBACK_GIGABYTES = 8;
 
@@ -64,21 +56,11 @@ public final class MemoryAllocationService implements Service {
     public static final int LARGEST_ALLOWED_GIGABYTES = 32;
 
     /**
-     * Below this Vault Hunters is likely to lag or crash; Start warns.
+     * The engine's virtual machine has no desktop to share with, so it needs this much less
+     * than the container's memory cap. A 16 GB PC gives Docker Desktop about 7.7 GB, which
+     * fits a 6 GB heap for a pack that needs 2 GB beyond it.
      */
-    public static final int COMFORTABLE_MINIMUM_GIGABYTES = 6;
-
-    /**
-     * The container's memory cap is the heap plus this much (the JVM's own use beyond
-     * the heap), so an amount "fits" when heap + this is free.
-     */
-    public static final int CONTAINER_OVERHEAD_GIGABYTES = 2;
-
-    /**
-     * What the engine's virtual machine needs besides the heap: the JVM's own ~1.1 GiB,
-     * and the engine itself. A 16 GB PC gives Docker Desktop about 7.7 GB, which fits 6.
-     */
-    static final double ENGINE_HEADROOM_GIGABYTES = 1.5;
+    static final double ENGINE_OVERHEAD_REDUCTION_GIGABYTES = 0.5;
 
     private static final double BYTES_PER_GIGABYTE = 1024.0 * 1024.0 * 1024.0;
 
@@ -116,22 +98,26 @@ public final class MemoryAllocationService implements Service {
     }
 
     /**
-     * @return the suggested heap with its reason; 8 GB when free memory is unreadable
+     * @param guidance how much RAM the pack wants
+     * @return the suggested heap with its reason; 8 GB, or the nearest amount in the pack's
+     *         range, when free memory is unreadable
      */
-    public OperationResult<MemoryAllocation> suggestMemoryAllocation() {
+    public OperationResult<MemoryAllocation> suggestMemoryAllocation(final MemoryGuidance guidance) {
+        Objects.requireNonNull(guidance, "guidance");
         final String meminfoText = meminfoTextSupplier.get();
         final OptionalLong memAvailableKiB = parseMemAvailableKiB(meminfoText);
         if (memAvailableKiB.isEmpty()) {
             final OptionalLong engineMemoryBytes = engineMemoryBytesSupplier.get();
             if (engineMemoryBytes.isPresent()) {
-                return OperationResult.success(suggestFromEngineMemoryBytes(engineMemoryBytes.getAsLong()));
+                return OperationResult.success(suggestFromEngineMemoryBytes(engineMemoryBytes.getAsLong(), guidance));
             }
+            final int fallbackGigabytes = clampToRange(FALLBACK_GIGABYTES, guidance);
             return OperationResult.success(new MemoryAllocation(
-                    FALLBACK_GIGABYTES,
-                    "couldn't read free memory, so the default of " + FALLBACK_GIGABYTES + " GB is used",
+                    fallbackGigabytes,
+                    "couldn't read free memory, so the default of " + fallbackGigabytes + " GB is used",
                     MemorySource.FALLBACK));
         }
-        return OperationResult.success(suggestFromMemAvailableKiB(memAvailableKiB.getAsLong()));
+        return OperationResult.success(suggestFromMemAvailableKiB(memAvailableKiB.getAsLong(), guidance));
     }
 
     /**
@@ -143,12 +129,14 @@ public final class MemoryAllocationService implements Service {
      * @param settingsMemoryGigabytes the settings file's memory, empty for "auto"
      * @param environment             the process environment
      * @param commandLineGigabytes    the {@code --memory} flag, when given
+     * @param guidance                how much RAM the pack wants
      * @return the heap the server will run with, and where it came from
      */
     public OperationResult<MemoryAllocation> resolveMemoryAllocation(
             final Optional<Integer> settingsMemoryGigabytes,
             final Map<String, String> environment,
-            final OptionalInt commandLineGigabytes) {
+            final OptionalInt commandLineGigabytes,
+            final MemoryGuidance guidance) {
         Objects.requireNonNull(settingsMemoryGigabytes, "settingsMemoryGigabytes");
         Objects.requireNonNull(environment, "environment");
         Objects.requireNonNull(commandLineGigabytes, "commandLineGigabytes");
@@ -169,24 +157,26 @@ public final class MemoryAllocationService implements Service {
             return OperationResult.success(new MemoryAllocation(
                     settingsMemoryGigabytes.get(), "chosen by you", MemorySource.SETTINGS));
         }
-        return suggestMemoryAllocation();
+        return suggestMemoryAllocation(guidance);
     }
 
     /**
      * Checks a heap size against this machine right now: does heap + the container's
-     * overhead fit in the free RAM, and is it at least the comfortable minimum? Both the
+     * overhead fit in the free RAM, and is it enough for the pack? Both the
      * window (live, under the RAM control) and Start's preflight use this.
      *
      * @param gigabytes the heap size to check
+     * @param guidance  how much RAM the pack wants
      * @return the concerns, empty when the amount is fine; memory that can't be read
      *         raises no "may not fit" concern
      */
-    public List<MemoryConcern> findMemoryConcerns(final int gigabytes) {
+    public List<MemoryConcern> findMemoryConcerns(final int gigabytes, final MemoryGuidance guidance) {
+        Objects.requireNonNull(guidance, "guidance");
         final List<MemoryConcern> concerns = new ArrayList<>();
         final OptionalLong memAvailableKiB = getMemAvailableKiB();
         if (memAvailableKiB.isPresent()) {
             final long freeGigabytes = memAvailableKiB.getAsLong() / (1024L * 1024L);
-            if (gigabytes + CONTAINER_OVERHEAD_GIGABYTES > freeGigabytes) {
+            if (gigabytes + guidance.containerOverheadGigabytes() > freeGigabytes) {
                 concerns.add(new MemoryConcern(
                         gigabytes + " GB of RAM may not fit: only about " + freeGigabytes + " GB is free.",
                         "Close the game client, lower the memory in the server screen, or continue anyway."));
@@ -194,7 +184,7 @@ public final class MemoryAllocationService implements Service {
         } else {
             final OptionalLong engineMemoryBytes = engineMemoryBytesSupplier.get();
             if (engineMemoryBytes.isPresent()
-                    && gigabytes > getLargestHeapThatFitsEngine(engineMemoryBytes.getAsLong())) {
+                    && gigabytes > getLargestHeapThatFitsEngine(engineMemoryBytes.getAsLong(), guidance)) {
                 concerns.add(new MemoryConcern(
                         "%d GB of RAM may not fit: Docker or Podman only has %.1f GB in total.".formatted(
                                 gigabytes, engineMemoryBytes.getAsLong() / BYTES_PER_GIGABYTE),
@@ -202,10 +192,9 @@ public final class MemoryAllocationService implements Service {
                                 + " (the hosting guide says how)."));
             }
         }
-        if (gigabytes < COMFORTABLE_MINIMUM_GIGABYTES) {
+        if (gigabytes < guidance.warnBelowGigabytes()) {
             concerns.add(new MemoryConcern(
-                    "Vault Hunters is likely to lag or crash below " + COMFORTABLE_MINIMUM_GIGABYTES
-                            + " GB (" + gigabytes + " GB chosen).",
+                    guidance.lowMemoryWarning() + " (" + gigabytes + " GB chosen).",
                     "Raise the memory in the server screen if this PC has room."));
         }
         return List.copyOf(concerns);
@@ -241,14 +230,15 @@ public final class MemoryAllocationService implements Service {
 
     /**
      * @param memAvailableKiB the free memory in KiB
-     * @return the clamped suggestion and its reason
+     * @param guidance        how much RAM the pack wants
+     * @return the suggestion, within the pack's range, and its reason
      */
-    static MemoryAllocation suggestFromMemAvailableKiB(final long memAvailableKiB) {
+    static MemoryAllocation suggestFromMemAvailableKiB(final long memAvailableKiB, final MemoryGuidance guidance) {
         final double availableGigabytes = memAvailableKiB * 1024.0 / (1024L * 1024L * 1024L);
-        final int suggested = Math.clamp(
-                (int) Math.floor(availableGigabytes) - HEADROOM_GIGABYTES,
-                MINIMUM_GIGABYTES,
-                MAXIMUM_GIGABYTES);
+        final int suggested = clampToRange(
+                (int) Math.floor(availableGigabytes)
+                        - guidance.containerOverheadGigabytes() - DESKTOP_HEADROOM_GIGABYTES,
+                guidance);
         return new MemoryAllocation(
                 suggested,
                 "suggested from %.1f GB free".formatted(availableGigabytes),
@@ -257,18 +247,25 @@ public final class MemoryAllocationService implements Service {
 
     /**
      * @param engineMemoryBytes the container engine's total memory
-     * @return the clamped suggestion and its reason
+     * @param guidance          how much RAM the pack wants
+     * @return the suggestion, within the pack's range, and its reason
      */
-    static MemoryAllocation suggestFromEngineMemoryBytes(final long engineMemoryBytes) {
+    static MemoryAllocation suggestFromEngineMemoryBytes(
+            final long engineMemoryBytes, final MemoryGuidance guidance) {
         return new MemoryAllocation(
-                Math.clamp(getLargestHeapThatFitsEngine(engineMemoryBytes), MINIMUM_GIGABYTES, MAXIMUM_GIGABYTES),
+                clampToRange(getLargestHeapThatFitsEngine(engineMemoryBytes, guidance), guidance),
                 "suggested from the %.1f GB Docker or Podman has".formatted(
                         engineMemoryBytes / BYTES_PER_GIGABYTE),
                 MemorySource.SUGGESTED);
     }
 
-    private static int getLargestHeapThatFitsEngine(final long engineMemoryBytes) {
-        return (int) Math.floor(engineMemoryBytes / BYTES_PER_GIGABYTE - ENGINE_HEADROOM_GIGABYTES);
+    private static int getLargestHeapThatFitsEngine(final long engineMemoryBytes, final MemoryGuidance guidance) {
+        return (int) Math.floor(engineMemoryBytes / BYTES_PER_GIGABYTE
+                - guidance.containerOverheadGigabytes() + ENGINE_OVERHEAD_REDUCTION_GIGABYTES);
+    }
+
+    private static int clampToRange(final int gigabytes, final MemoryGuidance guidance) {
+        return Math.clamp(gigabytes, guidance.smallestSuggestionGigabytes(), guidance.largestSuggestionGigabytes());
     }
 
     /**

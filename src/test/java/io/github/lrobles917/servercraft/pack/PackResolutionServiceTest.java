@@ -33,15 +33,15 @@ class PackResolutionServiceTest {
     }
 
     @Test
-    void withoutAnInstanceTheBuiltInProfileIsTheAnswer() {
+    void withoutAnInstanceTheBuiltInPackIsTheAnswer() {
         final OperationResult<ResolvedPack> packResult =
                 new PackResolutionService(new ModClassificationService()).resolvePack(Optional.empty());
 
         assertTrue(packResult.isSuccess());
         final ResolvedPack pack = packResult.getValue();
-        assertEquals(10203038, pack.profile().serverFilesFileId());
-        assertTrue(pack.profile().serverFilesSha1().isPresent());
-        assertEquals(pack.profile().bothSidesMods(), pack.serverMods());
+        assertEquals(10203038, pack.definition().serverFiles().fileId());
+        assertTrue(pack.definition().serverFiles().sha1().isPresent());
+        assertEquals(pack.definition().bothSidesMods(), pack.serverMods());
         assertEquals(List.of(), pack.unknownMods());
         assertEquals(
                 List.of(
@@ -62,13 +62,13 @@ class PackResolutionServiceTest {
         assertTrue(packResult.isSuccess(), () -> packResult.isFailure()
                 ? packResult.getError().toString() : "unexpected failure");
         final ResolvedPack pack = packResult.getValue();
-        assertEquals(1503412, pack.profile().packProjectId());
-        assertEquals(10203019, pack.profile().packFileId());
-        assertEquals(10203038, pack.profile().serverFilesFileId());
+        assertEquals(1503412, pack.definition().packProjectId());
+        assertEquals(10203019, pack.definition().packFileId());
+        assertEquals(10203038, pack.definition().serverFiles().fileId());
         // The instance names the same server-files file, so the built-in SHA-1 carries over.
-        assertTrue(pack.profile().serverFilesSha1().isPresent());
-        assertEquals("4.0.3", pack.profile().packVersion());
-        // The instance's "both" mods are the same two the profile already ships: no repeats.
+        assertTrue(pack.definition().serverFiles().sha1().isPresent());
+        assertEquals("4.0.3", pack.definition().packVersion());
+        // The instance's "both" mods are the same two the pack already ships: no repeats.
         assertEquals(
                 List.of(
                         new ModReference(274259, 5141758, "Carry On"),
@@ -83,6 +83,6 @@ class PackResolutionServiceTest {
 
         assertTrue(packResult.isFailure());
         assertEquals("CurseForge instance could not be read", packResult.getError().getErrorTitle());
-        assertTrue(packResult.getError().getSuggestedAction().contains("built-in pack profile"));
+        assertTrue(packResult.getError().getSuggestedAction().contains("built-in pack"));
     }
 }

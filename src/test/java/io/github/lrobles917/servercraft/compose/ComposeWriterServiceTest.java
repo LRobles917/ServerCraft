@@ -11,10 +11,13 @@ import java.util.List;
 import java.util.Optional;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
-import io.github.lrobles917.servercraft.pack.ModReference;
-import io.github.lrobles917.servercraft.pack.PackProfile;
+import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
+import io.github.lrobles917.servercraft.pack.ModLoader;
+import io.github.lrobles917.servercraft.pack.PackDefinition;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
+import io.github.lrobles917.servercraft.pack.ServerFiles;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
+import io.github.lrobles917.servercraft.settings.MemoryGuidance;
 import io.github.lrobles917.servercraft.settings.MemorySource;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.WorldType;
@@ -33,13 +36,76 @@ class ComposeWriterServiceTest {
             Path.of("/home/owner/.cache/servercraft"));
 
     private static ResolvedPack builtInPack() {
-        final PackProfile profile = new PackProfile(
-                1503412, 10203019, 10203038, Optional.empty(),
-                "Vault Hunters Third Edition Remastered", "4.0.3", "1.18.2", "40.3.11",
-                List.of(
-                        new ModReference(274259, 5141758, "Carry On"),
-                        new ModReference(1023364, 5766975, "Armor Auto Swap")));
-        return new ResolvedPack(profile, profile.bothSidesMods(), List.of());
+        final PackDefinition definition = BuiltInPackSource.getPackDefinition();
+        return new ResolvedPack(definition, definition.bothSidesMods(), List.of());
+    }
+
+    /** A pack with nothing of Vault Hunters' in it: another loader, no voice chat, no added mods. */
+    private static ResolvedPack packOn(
+            final ModLoader modLoader, final String modLoaderVersion,
+            final String minecraftVersion, final int javaVersion) {
+        return new ResolvedPack(
+                new PackDefinition(
+                        11, 22, ServerFiles.createFromFileId(33), "Another Pack", "1.0",
+                        minecraftVersion, modLoader, modLoaderVersion, javaVersion,
+                        List.of(), List.of(), MemoryGuidance.createDefault(), false),
+                List.of(),
+                List.of());
+    }
+
+    private static String generateFor(final ResolvedPack pack, final WorldType worldType) {
+        final ServerSettings settings = new ServerSettings(
+                Optional.empty(), Optional.empty(), worldType, 25565, 24454,
+                "Another server", List.of(), List.of(), "normal", 10);
+        final OperationResult<String> yamlResult = new ComposeWriterService(true).generateComposeYaml(
+                settings, pack, new MemoryAllocation(6, "chosen by you", MemorySource.SETTINGS), LINUX_PATHS, false);
+        assertTrue(yamlResult.isSuccess());
+        return yamlResult.getValue();
+    }
+
+    @Test
+    void eachLoaderGetsItsOwnTypeVersionVariableAndJava() {
+        final String neoForge = generateFor(
+                packOn(ModLoader.NEOFORGE, "21.1.268", "1.21.1", 21), WorldType.NORMAL);
+        assertTrue(neoForge.contains("    image: docker.io/itzg/minecraft-server:java21\n"), neoForge);
+        assertTrue(neoForge.contains(
+                "      TYPE: NEOFORGE\n      VERSION: \"1.21.1\"\n      NEOFORGE_VERSION: \"21.1.268\"\n"), neoForge);
+
+        final String fabric = generateFor(packOn(ModLoader.FABRIC, "0.20.1", "1.21.1", 21), WorldType.NORMAL);
+        assertTrue(fabric.contains("      TYPE: FABRIC\n"), fabric);
+        assertTrue(fabric.contains("      FABRIC_LOADER_VERSION: \"0.20.1\"\n"), fabric);
+
+        final String quilt = generateFor(packOn(ModLoader.QUILT, "0.29.2", "1.20.1", 17), WorldType.NORMAL);
+        assertTrue(quilt.contains("      TYPE: QUILT\n"), quilt);
+        assertTrue(quilt.contains("      QUILT_LOADER_VERSION: \"0.29.2\"\n"), quilt);
+
+        final String oldForge = generateFor(packOn(ModLoader.FORGE, "36.2.42", "1.16.5", 8), WorldType.NORMAL);
+        assertTrue(oldForge.contains("    image: docker.io/itzg/minecraft-server:java8\n"), oldForge);
+        assertTrue(oldForge.contains("      FORGE_VERSION: \"36.2.42\"\n"), oldForge);
+    }
+
+    @Test
+    void aPackWithoutVoiceChatOpensOnlyTheGamePort() {
+        final String yaml = generateFor(packOn(ModLoader.FABRIC, "0.20.1", "1.21.1", 21), WorldType.NORMAL);
+
+        assertTrue(yaml.contains("    ports:\n      - \"25565:25565/tcp\"\n\n"), yaml);
+        assertFalse(yaml.contains("24454"), yaml);
+    }
+
+    @Test
+    void aPackNobodyMeasuredGetsThreeGigabytesBeyondTheHeap() {
+        final String yaml = generateFor(packOn(ModLoader.NEOFORGE, "21.1.268", "1.21.1", 21), WorldType.NORMAL);
+
+        assertTrue(yaml.contains("      MEMORY: 6G\n"), yaml);
+        assertTrue(yaml.contains("    mem_limit: 9g\n"), yaml);
+    }
+
+    @Test
+    void largeBiomesIsNamedForTheMinecraftVersion() {
+        assertTrue(generateFor(packOn(ModLoader.FORGE, "40.3.11", "1.18.2", 17), WorldType.LARGE_BIOMES)
+                .contains("      LEVEL_TYPE: largeBiomes\n"));
+        assertTrue(generateFor(packOn(ModLoader.NEOFORGE, "21.1.268", "1.21.1", 21), WorldType.LARGE_BIOMES)
+                .contains("      LEVEL_TYPE: minecraft:large_biomes\n"));
     }
 
     @Test

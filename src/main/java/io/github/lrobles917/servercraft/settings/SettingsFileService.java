@@ -174,7 +174,8 @@ public final class SettingsFileService implements Service {
                     optionalString(rootObject, "worldType").flatMap(WorldType::parse);
             if (worldType.isEmpty()) {
                 return OperationResult.failure(invalidSettingsError(
-                        "worldType must be \"sky_vaults\" or \"normal\""));
+                        "worldType must be sky_vaults, normal, flat, large_biomes, amplified"
+                                + " or a world type ID like mod:type"));
             }
             final ServerSettings settings = new ServerSettings(
                     instanceDirectory,
@@ -209,7 +210,7 @@ public final class SettingsFileService implements Service {
         members.put("memoryGigabytes", settings.memoryGigabytes()
                 .<JsonValue>map(gigabytes -> new JsonNumber(String.valueOf(gigabytes)))
                 .orElse(new JsonNull()));
-        members.put("worldType", new JsonString(settings.worldType().getSettingsName()));
+        members.put("worldType", new JsonString(settings.worldType().settingsName()));
         members.put("gamePort", new JsonNumber(String.valueOf(settings.gamePort())));
         members.put("voicePort", new JsonNumber(String.valueOf(settings.voicePort())));
         members.put("motd", new JsonString(settings.motd()));
