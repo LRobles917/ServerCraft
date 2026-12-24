@@ -103,6 +103,22 @@ class ContainerCommandServiceTest {
     }
 
     @Test
+    void anEngineThatDoesNotAnswerIsAnErrorNotAStoppedServer() {
+        final RecordingRunner runner = new RecordingRunner();
+        runner.answersByCommand.put("docker inspect --format {{.State.Running}} servercraft",
+                new CommandOutput(1, "failed to connect to the docker API at"
+                        + " npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct"));
+        final ContainerCommandService dockerService =
+                new ContainerCommandService(runner, List.of("docker", "compose"), COMPOSE_FILE);
+
+        final OperationResult<Boolean> runningResult = dockerService.isContainerRunning();
+
+        assertTrue(runningResult.isFailure());
+        assertEquals("Docker isn't answering", runningResult.getError().getErrorTitle());
+        assertTrue(runningResult.getError().getTechnicalDetail().contains("npipe"));
+    }
+
+    @Test
     void theTunnelAgentIsCheckedByItsOwnContainer() {
         final RecordingRunner noAgentRunner = new RecordingRunner();
         noAgentRunner.answersByCommand.put("podman inspect --format {{.State.Running}} servercraft-playit",

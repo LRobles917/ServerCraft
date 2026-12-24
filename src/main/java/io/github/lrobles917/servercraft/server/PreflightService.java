@@ -98,11 +98,11 @@ public final class PreflightService implements Service {
             return;
         }
         final RuntimeDetection detection = detectionResult.getValue();
-        if (!detection.isAvailable()) {
+        if (!detection.isEngineRunning()) {
             issues.add(new PreflightIssue(
                     PreflightSeverity.BLOCKING,
-                    "No container runtime was found (neither Podman nor Docker answers).",
-                    detection.missingHint()));
+                    detection.problemMessage(),
+                    detection.problemHint()));
         }
     }
 

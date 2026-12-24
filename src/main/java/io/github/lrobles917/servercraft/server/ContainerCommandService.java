@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
@@ -40,6 +41,13 @@ public final class ContainerCommandService implements Service {
      * Compose start/stop can legitimately take minutes (world save, image pull).
      */
     private static final Duration COMMAND_TIMEOUT = Duration.ofMinutes(10);
+
+    /**
+     * What Podman and Docker print when a container doesn't exist. Any other failure
+     * means the engine itself could not answer.
+     */
+    private static final Pattern MISSING_CONTAINER_ANSWER =
+            Pattern.compile("no such|no container with", Pattern.CASE_INSENSITIVE);
 
     private final CommandRunner commandRunner;
     private final List<String> composeCommand;
@@ -94,7 +102,7 @@ public final class ContainerCommandService implements Service {
 
     /**
      * @return whether the container exists and runs; a missing container is "no", not
-     *         an error
+     *         an error, but an engine that doesn't answer is one
      */
     public OperationResult<Boolean> isContainerRunning() {
         return isNamedContainerRunning(CONTAINER_NAME);
@@ -120,6 +128,10 @@ public final class ContainerCommandService implements Service {
             return OperationResult.failure(commandResult.getError());
         }
         final CommandOutput commandOutput = commandResult.getValue();
+        if (commandOutput.exitCode() != 0
+                && !MISSING_CONTAINER_ANSWER.matcher(commandOutput.output()).find()) {
+            return OperationResult.failure(engineNotAnsweringError(commandOutput.output().trim()));
+        }
         return OperationResult.success(
                 commandOutput.exitCode() == 0 && commandOutput.output().trim().equals("true"));
     }
@@ -256,6 +268,17 @@ public final class ContainerCommandService implements Service {
                     "The container may not exist yet; press Start first."));
         }
         return OperationResult.success(commandOutput);
+    }
+
+    private UserFacingError engineNotAnsweringError(final String technicalDetail) {
+        final String runtimeDisplayName = "podman".equals(getRuntimeBinary()) ? "Podman" : "Docker";
+        return new UserFacingError(
+                runtimeDisplayName + " isn't answering",
+                runtimeDisplayName + " is installed, but it isn't answering.",
+                technicalDetail,
+                "podman".equals(getRuntimeBinary())
+                        ? "Check that Podman works, then try again."
+                        : "Make sure Docker is open and its engine is running, then try again.");
     }
 
     private static UserFacingError noRuntimeError() {
