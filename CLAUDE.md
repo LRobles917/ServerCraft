@@ -114,6 +114,10 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   replacing the old version. Windows installs to `%LOCALAPPDATA%\ServerCraftApp`:
   uninstalling deletes the whole install folder, and `%LOCALAPPDATA%\ServerCraft` holds
   the cache. The installers are unsigned.
+- **README downloads (#34):** publishing a release runs `readme-downloads.yml`, which points
+  the README's links at it and commits that to `main`. Attach the installers and
+  `SHA256SUMS` before publishing (`gh release create` with the files does), and don't edit
+  the versions in the README by hand.
 - **Entry point (#19):** `ServerCraftMain`, which must never extend JavaFX's
   `Application`: Java would start JavaFX before `main`, and `--headless` would fail with
   no display, such as at boot before login.
