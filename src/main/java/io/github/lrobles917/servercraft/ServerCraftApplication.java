@@ -8,17 +8,23 @@ import io.github.lrobles917.servercraft.core.ErrorLogWriter;
 import io.github.lrobles917.servercraft.core.ErrorReporter;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
 import io.github.lrobles917.servercraft.screens.server.ServerScreen;
 import io.github.lrobles917.servercraft.screens.setup.SetupScreen;
 import io.github.lrobles917.servercraft.theme.ThemePreferenceService;
 import io.github.lrobles917.servercraft.ui.ScreenNavigator;
 import io.github.lrobles917.servercraft.ui.ThemeSwitcher;
+import io.github.lrobles917.servercraft.ui.UpdateControl;
+import io.github.lrobles917.servercraft.ui.UpdateControlHost;
+import io.github.lrobles917.servercraft.update.UpdatePreferenceService;
+import io.github.lrobles917.servercraft.update.UpdateService;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.image.Image;
+import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
 
 /**
@@ -43,6 +49,7 @@ public final class ServerCraftApplication extends Application {
     private BackgroundTaskRunner backgroundTaskRunner;
     private ServerScreen serverScreen;
     private ThemeSwitcher themeSwitcher;
+    private UpdateControl updateControl;
 
     @Override
     public void start(final Stage primaryStage) {
@@ -68,6 +75,13 @@ public final class ServerCraftApplication extends Application {
                 errorReporter);
         themeSwitcher.applyToAllWindows();
         final ScreenNavigator screenNavigator = new ScreenNavigator(errorReporter);
+        updateControl = new UpdateControl(
+                UpdateService.forCurrentSystem(appPaths, System.getenv(), new ProcessCommandRunner()),
+                new UpdatePreferenceService(
+                        appPaths.getConfigDirectory().resolve(UpdatePreferenceService.PREFERENCE_FILE_NAME)),
+                backgroundTaskRunner,
+                errorReporter,
+                createUpdateControlHost(screenNavigator));
         final boolean firstRun = !Files.isRegularFile(
                 appPaths.getConfigDirectory().resolve("server.json"));
         final ServerScreen createdServerScreen = new ServerScreen(
@@ -85,7 +99,10 @@ public final class ServerCraftApplication extends Application {
         final Rectangle2D usableScreenArea = javafx.stage.Screen.getPrimary().getVisualBounds();
         final double windowWidth = Math.min(WINDOW_WIDTH, usableScreenArea.getWidth() - SCREEN_MARGIN);
         final double windowHeight = Math.min(WINDOW_HEIGHT, usableScreenArea.getHeight() - SCREEN_MARGIN);
-        final Scene launcherScene = new Scene(screenNavigator.getRootNode(), windowWidth, windowHeight);
+        // The update bar stays above whichever screen is showing.
+        final BorderPane windowPane = new BorderPane(screenNavigator.getRootNode());
+        windowPane.setTop(updateControl.getBarNode());
+        final Scene launcherScene = new Scene(windowPane, windowWidth, windowHeight);
         primaryStage.setTitle(WINDOW_TITLE);
         primaryStage.getIcons().add(new Image(getClass().getResource(ICON_RESOURCE).toExternalForm()));
         primaryStage.setMinWidth(640);
@@ -93,6 +110,32 @@ public final class ServerCraftApplication extends Application {
         primaryStage.setScene(launcherScene);
         primaryStage.show();
         fitStageToScreen(primaryStage, usableScreenArea);
+        updateControl.startChecking();
+    }
+
+    private UpdateControlHost createUpdateControlHost(final ScreenNavigator screenNavigator) {
+        return new UpdateControlHost() {
+            @Override
+            public void openWebPage(final String webAddress) {
+                getHostServices().showDocument(webAddress);
+            }
+
+            @Override
+            public boolean isServerBusy() {
+                return serverScreen != null && serverScreen.isServerBusy();
+            }
+
+            @Override
+            public boolean hasUnsavedInput() {
+                // Everything typed on the server screen is saved or sent right away.
+                return !screenNavigator.isShowing(serverScreen);
+            }
+
+            @Override
+            public void closeApplication() {
+                Platform.exit();
+            }
+        };
     }
 
     /**
@@ -115,7 +158,7 @@ public final class ServerCraftApplication extends Application {
             final AppPathsService appPaths,
             final ScreenNavigator screenNavigator,
             final ErrorReporter errorReporter) {
-        return new SetupScreen(appPaths, backgroundTaskRunner, errorReporter, themeSwitcher, saveSummary -> {
+        return new SetupScreen(appPaths, backgroundTaskRunner, errorReporter, themeSwitcher, updateControl, saveSummary -> {
             final Alert savedDialog = new Alert(Alert.AlertType.INFORMATION);
             savedDialog.setTitle("Setup saved");
             savedDialog.setHeaderText(saveSummary);
@@ -126,6 +169,9 @@ public final class ServerCraftApplication extends Application {
 
     @Override
     public void stop() {
+        if (updateControl != null) {
+            updateControl.close();
+        }
         if (serverScreen != null) {
             serverScreen.closeResources();
         }

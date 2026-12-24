@@ -13,14 +13,24 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.UserFacingError;
+import io.github.lrobles917.servercraft.download.FakeHttpServer;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.runtime.CommandOutput;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.SettingsFileService;
+import io.github.lrobles917.servercraft.update.AppVersionService;
+import io.github.lrobles917.servercraft.update.ApplicationReopenService;
+import io.github.lrobles917.servercraft.update.InstallMethodService;
+import io.github.lrobles917.servercraft.update.UpdateCheckService;
+import io.github.lrobles917.servercraft.update.UpdateDownloadService;
+import io.github.lrobles917.servercraft.update.UpdateInstallService;
+import io.github.lrobles917.servercraft.update.UpdateService;
+import io.github.lrobles917.servercraft.update.UpdateSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -186,6 +196,49 @@ class HeadlessMainTest {
         assertEquals(0, runCapturing("backup", output));
 
         assertTrue(output.toString().contains("arrives with #6"));
+    }
+
+    /** One pretend release, asked for by a copy installed in the given way. */
+    private String runUpdateAgainst(final String releaseJson, final int expectedExitCode) throws IOException {
+        final byte[] releaseBytes = releaseJson.getBytes(StandardCharsets.UTF_8);
+        final CommandRunner packageManager = (timeout, command) ->
+                OperationResult.success(new CommandOutput(0, ""));
+        final Optional<Path> installedApp = Optional.of(Path.of("/opt/servercraft/bin/ServerCraft"));
+        try (FakeHttpServer server = new FakeHttpServer(request -> new FakeHttpServer.Response(200, "any",
+                request.path().contains("/download/") ? "installer".getBytes(StandardCharsets.UTF_8) : releaseBytes))) {
+            final UpdateSource source = new UpdateSource(server.getBaseUri(), server.getBaseUri());
+            final Path updatesDirectory = homeDirectory.resolve("updates");
+            final ByteArrayOutputStream outputBytes = new ByteArrayOutputStream();
+            final int exitCode = HeadlessMain.runUpdate(new UpdateService(
+                    new AppVersionService(),
+                    new InstallMethodService("Linux", "amd64", installedApp, packageManager),
+                    new UpdateCheckService(source),
+                    new UpdateDownloadService(source, updatesDirectory),
+                    new UpdateInstallService(updatesDirectory, installedApp, false, packageManager,
+                            ProcessBuilder::start),
+                    new ApplicationReopenService(installedApp, ProcessBuilder::start)),
+                    new PrintStream(outputBytes, true, StandardCharsets.UTF_8));
+            final String output = outputBytes.toString(StandardCharsets.UTF_8);
+            assertEquals(expectedExitCode, exitCode, output);
+            return output;
+        }
+    }
+
+    @Test
+    void updateInstallsANewerReleaseAndSaysSo() throws IOException {
+        // The SHA-256 of "installer".
+        final String installerRelease = """
+                {"tag_name": "v99.0.0", "assets": [{"name": "ServerCraft-99.0.0-linux-x86_64.rpm", "size": 9,
+                 "digest": "sha256:%s"}]}""";
+        final String goodDigest = "9c0d294c05fc1d88d698034609bb81c0c69196327594e4c69d2915c80fd9850c";
+
+        assertTrue(runUpdateAgainst(installerRelease.formatted(goodDigest), 0)
+                .contains("ServerCraft 99.0.0 is installed."));
+        assertTrue(runUpdateAgainst(installerRelease.formatted("0".repeat(64)), 1)
+                .contains("nothing was changed"));
+        assertTrue(runUpdateAgainst("{\"tag_name\": \"v99.0.0\", \"assets\": []}", 0)
+                .contains("/releases/tag/v99.0.0"));
+        assertTrue(runUpdateAgainst("{\"tag_name\": \"v1.0.0\"}", 0).contains("this is the newest version"));
     }
 
     @Test

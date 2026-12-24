@@ -52,6 +52,8 @@ You don't need to install Java or the modpack to host. Starting the server accep
 - Connects friends through a playit.gg tunnel, including Simple Voice Chat.
 - Can start the server by itself when your PC boots (Linux) or when you log in (Windows
   and Mac).
+- Tells you when a newer ServerCraft is out, and installs it when you press **Update**
+  (Windows and Linux).
 
 ## Known gaps
 

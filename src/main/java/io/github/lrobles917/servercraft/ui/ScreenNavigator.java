@@ -33,6 +33,14 @@ public final class ScreenNavigator {
     }
 
     /**
+     * @param screen any screen
+     * @return true when it is the one showing now
+     */
+    public boolean isShowing(final Screen screen) {
+        return currentScreen == screen;
+    }
+
+    /**
      * @param screen the screen to show from now on
      */
     public void showScreen(final Screen screen) {

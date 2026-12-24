@@ -16,7 +16,7 @@ import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
  */
 public final class HeadlessCommandParser {
 
-    static final String USAGE = "usage: servercraft --headless <up|down|status|logs|backup>"
+    static final String USAGE = "usage: servercraft --headless <up|down|status|logs|backup|update>"
             + "  (up also takes --memory <n>G)";
 
     private static final String MEMORY_FLAG = "--memory";

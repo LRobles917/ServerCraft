@@ -13,7 +13,7 @@ plugins {
 
 group = "io.github.lrobles917"
 // -PinstallerVersion lets the installer checks build an "update" to install over this one.
-version = providers.gradleProperty("installerVersion").getOrElse("1.0.3")
+version = providers.gradleProperty("installerVersion").getOrElse("1.1.0")
 
 java {
     toolchain {
@@ -50,6 +50,12 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 tasks.processResources {
+    // The app reads its own version from here (AppVersionService), so it is only set above.
+    val appVersionText = project.version.toString()
+    inputs.property("appVersionText", appVersionText)
+    filesMatching("**/version.txt") {
+        expand("version" to appVersionText)
+    }
     // The window's icon is the installers' icon.
     from("packaging/icon/servercraft.png") {
         into("io/github/lrobles917/servercraft")

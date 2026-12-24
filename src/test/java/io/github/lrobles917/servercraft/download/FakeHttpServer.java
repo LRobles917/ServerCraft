@@ -19,7 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * path, {@code x-api-key} header) and answers from a responder function. JDK-only, no
  * extra module needed. Each request is answered and the connection closed.
  */
-final class FakeHttpServer implements AutoCloseable {
+public final class FakeHttpServer implements AutoCloseable {
 
     /**
      * One request as the server saw it.
@@ -27,8 +27,9 @@ final class FakeHttpServer implements AutoCloseable {
      * @param method the HTTP method
      * @param path   the path with query string, e.g. {@code /v1/mods/1/files/2}
      * @param apiKey the {@code x-api-key} header's value, or null when absent
+     * @param head   the whole request as sent, for checking what it gives away
      */
-    record RecordedRequest(String method, String path, String apiKey) {
+    public record RecordedRequest(String method, String path, String apiKey, String head) {
     }
 
     /**
@@ -39,13 +40,13 @@ final class FakeHttpServer implements AutoCloseable {
      * @param body        the bytes to send
      * @param location    where a redirect points, or null for no {@code Location} header
      */
-    record Response(int statusCode, String contentType, byte[] body, String location) {
+    public record Response(int statusCode, String contentType, byte[] body, String location) {
 
-        Response(final int statusCode, final String contentType, final byte[] body) {
+        public Response(final int statusCode, final String contentType, final byte[] body) {
             this(statusCode, contentType, body, null);
         }
 
-        static Response createRedirect(final String location) {
+        public static Response createRedirect(final String location) {
             return new Response(302, "text/plain", new byte[0], location);
         }
     }
@@ -53,7 +54,7 @@ final class FakeHttpServer implements AutoCloseable {
     /**
      * Answers one request.
      */
-    interface Responder {
+    public interface Responder {
         Response respond(RecordedRequest request);
     }
 
@@ -62,7 +63,7 @@ final class FakeHttpServer implements AutoCloseable {
     private final List<RecordedRequest> recordedRequests = new CopyOnWriteArrayList<>();
     private final Thread acceptThread;
 
-    FakeHttpServer(final Responder responder) throws IOException {
+    public FakeHttpServer(final Responder responder) throws IOException {
         this.responder = Objects.requireNonNull(responder, "responder");
         this.serverSocket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
         this.acceptThread = Thread.ofVirtual().start(this::acceptLoop);
@@ -71,14 +72,14 @@ final class FakeHttpServer implements AutoCloseable {
     /**
      * @return the base URI to point a client at
      */
-    URI getBaseUri() {
+    public URI getBaseUri() {
         return URI.create("http://127.0.0.1:" + serverSocket.getLocalPort());
     }
 
     /**
      * @return every request the server has answered, in order
      */
-    List<RecordedRequest> getRecordedRequests() {
+    public List<RecordedRequest> getRecordedRequests() {
         return new ArrayList<>(recordedRequests);
     }
 
@@ -144,7 +145,7 @@ final class FakeHttpServer implements AutoCloseable {
                 apiKey = headerLine.substring("x-api-key:".length()).trim();
             }
         }
-        return new RecordedRequest(method, path, apiKey);
+        return new RecordedRequest(method, path, apiKey, requestText);
     }
 
     private static String reasonPhrase(final int statusCode) {

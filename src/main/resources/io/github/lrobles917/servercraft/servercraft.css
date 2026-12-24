@@ -191,6 +191,18 @@
     -fx-stroke-line-cap: round;
 }
 
+/* The bar above the screen when a newer ServerCraft is available. */
+
+.update-bar {
+    -fx-background-color: -sc-surface-selected;
+    -fx-border-color: transparent transparent -sc-border transparent;
+    -fx-padding: 8 24 8 24;
+}
+
+.update-message {
+    -fx-text-fill: -sc-text;
+}
+
 /* ---- Setup screen ------------------------------------------------------------ */
 
 .setup-scroll,
