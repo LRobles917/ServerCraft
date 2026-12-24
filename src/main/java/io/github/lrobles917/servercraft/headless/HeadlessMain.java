@@ -1,10 +1,12 @@
 package io.github.lrobles917.servercraft.headless;
 
 import java.io.PrintStream;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.OptionalInt;
 
 import io.github.lrobles917.servercraft.compose.ComposeWriterService;
@@ -36,6 +38,9 @@ import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.SettingsFileService;
+import io.github.lrobles917.servercraft.update.AvailableUpdate;
+import io.github.lrobles917.servercraft.update.InstallOutcome;
+import io.github.lrobles917.servercraft.update.UpdateService;
 
 /**
  * The headless entry point: drives the same Services as the window, without JavaFX, for
@@ -99,7 +104,52 @@ public final class HeadlessMain {
                 output.println("backup: not available yet - it arrives with #6.");
                 yield 0;
             }
+            case UPDATE -> runUpdate(
+                    UpdateService.forCurrentSystem(appPaths, System.getenv(), commandRunner), output);
         };
+    }
+
+    /**
+     * Updates ServerCraft itself, without opening it afterwards.
+     *
+     * @param updateService finds, downloads and installs the update
+     * @param output        where answers are printed
+     * @return the process exit code
+     */
+    static int runUpdate(final UpdateService updateService, final PrintStream output) {
+        final OperationResult<Optional<AvailableUpdate>> checkResult = updateService.findUpdate();
+        if (checkResult.isFailure()) {
+            printError(output, checkResult.getError());
+            return 1;
+        }
+        if (checkResult.getValue().isEmpty()) {
+            output.println("update: this is the newest version.");
+            return 0;
+        }
+        final AvailableUpdate update = checkResult.getValue().get();
+        if (!update.isInstallable()) {
+            output.println("update: ServerCraft " + update.version() + " is available. Download it from "
+                    + update.releasePageUrl());
+            return 0;
+        }
+        output.println("update: downloading ServerCraft " + update.version() + "...");
+        final OperationResult<Path> downloadResult =
+                updateService.downloadUpdate(update, ignoredProgress -> { }, () -> false);
+        if (downloadResult.isFailure()) {
+            printError(output, downloadResult.getError());
+            return 1;
+        }
+        output.println("update: installing...");
+        final OperationResult<InstallOutcome> installResult =
+                updateService.installUpdate(update, downloadResult.getValue(), false);
+        if (installResult.isFailure()) {
+            printError(output, installResult.getError());
+            return 1;
+        }
+        output.println(installResult.getValue() == InstallOutcome.INSTALLED
+                ? "update: ServerCraft " + update.version() + " is installed."
+                : "update: the installer runs as soon as ServerCraft has closed.");
+        return 0;
     }
 
     private static int runStatus(

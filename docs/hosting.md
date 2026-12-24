@@ -97,8 +97,17 @@ when this PC boots**).
 
 ## Update or remove ServerCraft
 
-- **Update:** stop the server, then open the newer installer. It replaces the old version
-  and keeps your settings and world. On a Mac, drag the new one over the old one.
+- **Update:** when a newer version is out, a bar appears at the top of ServerCraft. Press
+  **Update**, and it downloads the new version from GitHub, checks it and installs it. Your
+  settings and world stay, and a running server keeps running.
+  - **Windows:** ServerCraft closes, updates and opens again.
+  - **Linux:** your system asks for your password. Then press **Restart now**.
+  - **Mac:** the bar opens the download page. Drag the new version over the old one.
+- **Update by hand:** open the newer installer yourself. Versions 1.0.3 and older need this
+  once, because they can't update themselves.
+- **Turn the check off:** **Settings… > Updates > Look for updates automatically**. When it
+  is on, ServerCraft asks GitHub for the newest version when it opens and every six hours.
+  It sends nothing about you or your server. **Check now** works either way.
 - **Remove:** untick **Start when I log in** and press **Stop** first. Then uninstall it
   like any other app, or with `sudo dnf remove servercraft` / `sudo apt remove servercraft`.
   Your world and settings stay on the computer:
@@ -121,6 +130,8 @@ first, please note which of these work, and send a screenshot of anything that d
 - [ ] You can join from the same PC, at the address `localhost`.
 - [ ] A friend can join through the playit.gg address.
 - [ ] **Stop** works, and the world is still there after the next **Start**.
+- [ ] When a newer version is out, **Update** closes ServerCraft, installs it and opens it
+      again, and a running server keeps running.
 - [ ] With **Start when I log in** ticked, the server is back after a restart and login.
 
 If something fails, also send `%APPDATA%\ServerCraft\logs`. Never send the `.env` file or

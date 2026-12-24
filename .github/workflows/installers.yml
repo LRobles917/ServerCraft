@@ -13,6 +13,8 @@ on:
       - settings.gradle.kts
       - gradle/**
       - src/main/java/module-info.java
+      # The checks have an installed copy update itself.
+      - src/main/java/io/github/lrobles917/servercraft/update/**
 
 permissions:
   contents: read
@@ -46,6 +48,15 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: ${{ env.RETENTION_DAYS }}
+      # A newer one, only for the checks: the first one updates itself to it.
+      - run: ./gradlew packageInstaller -PinstallerType=rpm -PinstallerVersion=99.0.0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: update-rpm
+          path: dist/ServerCraft-99.0.0-*.rpm
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
   deb:
     name: Linux .deb and unit tests
@@ -67,6 +78,15 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: ${{ env.RETENTION_DAYS }}
+      # A newer one, only for the checks: the first one updates itself to it.
+      - run: ./gradlew packageInstaller -PinstallerType=deb -PinstallerVersion=99.0.0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: update-deb
+          path: dist/ServerCraft-99.0.0-*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
   check-linux:
     name: Check on ${{ matrix.image }}
@@ -85,7 +105,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { name: "installer-${{ matrix.type }}", path: dist }
-      - run: packaging/check/check-in-container.sh "${{ matrix.image }}" dist/*.${{ matrix.type }}
+      - uses: actions/download-artifact@v8
+        with: { name: "update-${{ matrix.type }}", path: build/update }
+      - run: >
+          packaging/check/check-in-container.sh "${{ matrix.image }}"
+          dist/*.${{ matrix.type }} build/update/*.${{ matrix.type }}
 
   windows:
     name: Windows .msi
@@ -97,7 +121,7 @@ jobs:
         with: { distribution: temurin, java-version: 25 }
       - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew packageInstaller --info
-      # A second, newer installer, only to check that an update replaces the first one.
+      # A second, newer installer, only for the check: the first one updates itself to it.
       - run: |
           New-Item -ItemType Directory release | Out-Null
           Move-Item dist/*.msi release/
@@ -111,7 +135,7 @@ jobs:
         if: always()
         with:
           name: windows-screenshot
-          path: ${{ runner.temp }}/window.png
+          path: ${{ runner.temp }}/window*.png
           if-no-files-found: ignore
           retention-days: ${{ env.RETENTION_DAYS }}
       - uses: actions/upload-artifact@v7

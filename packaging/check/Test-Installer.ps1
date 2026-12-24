@@ -1,8 +1,10 @@
 # Checks the Windows installer on a machine that can be thrown away (a GitHub runner or a
-# VM): it installs without admin rights, headless mode and the window work, an update
-# replaces it, and uninstalling keeps the settings and the download cache.
+# VM): it installs without admin rights, headless mode and the window work, it updates
+# itself from both, and uninstalling keeps the settings and the download cache.
 #
 #   Test-Installer.ps1 -Installer <.msi> -UpdateInstaller <newer .msi> -ScreenshotFile <.png>
+#
+# Needs python, to pretend to be GitHub with the newer installer.
 param(
     [Parameter(Mandatory)] [string] $Installer,
     [Parameter(Mandatory)] [string] $UpdateInstaller,
@@ -55,6 +57,40 @@ function Get-InstalledAppsEntries {
         ForEach-Object { $_.Name }
 }
 
+# Runs a check every second until it gives something, and returns that.
+function Wait-ForResult([scriptblock] $Check, [int] $Seconds, [string] $Message) {
+    $Deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $Deadline) {
+        $Result = & $Check
+        if ($Result) { return $Result }
+        Start-Sleep 1
+    }
+    $InstallLog = Join-Path $CacheDirectory 'updates\install-update.log'
+    if (Test-Path $InstallLog) { Get-Content $InstallLog -Tail 60 | Write-Host }
+    throw "FAILED: $Message"
+}
+
+function Wait-ForUpdate {
+    Wait-ForResult { @(Get-InstalledVersions) -join ', ' -eq $UpdateVersion } 180 `
+        "still $(Get-InstalledVersions) three minutes after the update" | Out-Null
+}
+
+function Find-Button([string] $Name) {
+    $Condition = New-Object System.Windows.Automation.AndCondition(
+        (New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::NameProperty, $Name)),
+        (New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Button)))
+    $Window = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+        [System.Windows.Automation.TreeScope]::Children,
+        (New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::NameProperty, 'ServerCraft')))
+    if ($Window) {
+        $Window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $Condition)
+    }
+}
+
 function Save-Screenshot([string] $File) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $Bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -66,6 +102,7 @@ function Save-Screenshot([string] $File) {
 
 $Installer = (Resolve-Path $Installer).Path
 $UpdateInstaller = (Resolve-Path $UpdateInstaller).Path
+$UpdateVersion = (Split-Path -Leaf $UpdateInstaller).Split('-')[1]
 
 Invoke-Installer '/i' $Installer
 Assert-True (Test-Path $WindowLauncher) "$WindowLauncher is missing"
@@ -109,13 +146,54 @@ foreach ($Marker in $SettingsMarker, $CacheMarker) {
     Set-Content $Marker 'keep'
 }
 
-$FirstVersions = @(Get-InstalledVersions)
-Invoke-Installer '/i' $UpdateInstaller
-$UpdatedVersions = @(Get-InstalledVersions)
-Assert-True ($UpdatedVersions.Count -eq 1 -and $UpdatedVersions[0] -ne $FirstVersions[0]) `
-    "the update did not replace $FirstVersions; installed now: $UpdatedVersions"
-Assert-True (Test-Path $WindowLauncher) 'the update removed the app'
-Write-Host "ok: $UpdatedVersions replaced $FirstVersions"
+# --- Updating itself: first headless, then by pressing Update in the window ---
+$UpdateServerPort = 8137
+$UpdateServerAddress = "http://127.0.0.1:$UpdateServerPort"
+$UpdateServer = Start-Process python -PassThru -WindowStyle Hidden -ArgumentList `
+    "`"$PSScriptRoot\serve_pretend_release.py`"", "`"$UpdateInstaller`"", $UpdateServerPort
+try {
+    Wait-ForResult {
+        try { Invoke-RestMethod "$UpdateServerAddress/repos/LRobles917/ServerCraft/releases/latest" } catch { }
+    } 30 'the pretend GitHub did not start' | Out-Null
+    $env:SERVERCRAFT_UPDATE_TEST_SERVER = $UpdateServerAddress
+
+    $FirstVersion = "$(Get-InstalledVersions)"
+    & $ConsoleLauncher --headless update
+    Assert-True ($LASTEXITCODE -eq 0) "--headless update ended with $LASTEXITCODE"
+    Wait-ForUpdate
+    # Written once the installer has ended. Only here: the window reads and deletes it.
+    $ResultFile = Join-Path $CacheDirectory 'updates\install-result.txt'
+    $InstallResult = Wait-ForResult { Get-Content $ResultFile -ErrorAction SilentlyContinue } 60 `
+        'the update left no result'
+    Assert-True ($InstallResult.Trim() -eq '0') "the update ended with $InstallResult"
+    Assert-True (Test-Path $WindowLauncher) 'the update removed the app'
+    Write-Host "ok: --headless update replaced $FirstVersion with $(Get-InstalledVersions)"
+
+    Invoke-Installer '/x' $UpdateInstaller
+    Invoke-Installer '/i' $Installer
+    Remove-Item -Recurse (Join-Path $CacheDirectory 'updates')
+
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $OldWindow = Start-Process $WindowLauncher -PassThru
+    $UpdateButton = Wait-ForResult { Find-Button 'Update' } 60 'the window offered no update'
+    Save-Screenshot ($ScreenshotFile -replace '\.png$', '-update.png')
+    $UpdateButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-ForUpdate
+    Assert-True $OldWindow.HasExited 'the update did not wait for the window to close'
+    Wait-ForResult { Find-Button ('Settings' + [char] 0x2026) ; Find-Button 'Save and continue' } 60 `
+        'ServerCraft did not open again after the update' | Out-Null
+    Start-Sleep 5
+    Save-Screenshot ($ScreenshotFile -replace '\.png$', '-updated.png')
+    Assert-True (-not (Find-Button 'Update')) 'the new version still offers the update'
+    Get-Process ServerCraft | ForEach-Object { taskkill /T /F /PID $_.Id 2>&1 | Out-Null }
+    Assert-True (-not (Test-Path $ErrorLog) -or (Get-Item $ErrorLog).Length -eq 0) `
+        "servercraft.log has entries: $(if (Test-Path $ErrorLog) { Get-Content $ErrorLog -Raw })"
+    Write-Host 'ok: pressing Update closed the window, updated ServerCraft and opened it again'
+} finally {
+    Stop-Process $UpdateServer -ErrorAction SilentlyContinue
+    Remove-Item Env:SERVERCRAFT_UPDATE_TEST_SERVER -ErrorAction SilentlyContinue
+}
+Start-Sleep 2
 
 Invoke-Installer '/x' $UpdateInstaller
 Assert-True (-not (Test-Path $InstallDirectory)) "$InstallDirectory is still there after uninstalling"

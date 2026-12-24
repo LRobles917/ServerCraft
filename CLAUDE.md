@@ -20,7 +20,7 @@ tunnel, joining guide, start at boot), #19 (installers), #21 (CurseForge downloa
 redirect) and #23 (sorting added mods) done.** The work items are
 GitHub issues #1–#11, #19, #21 and #23 in `LRobles917/ServerCraft` (private). The repo root is the Gradle
 project: `./servercraft.sh` opens the window, or runs `--headless
-<up|down|status|logs|backup>` (backup arrives with #6); core types live in
+<up|down|status|logs|backup|update>` (backup arrives with #6); core types live in
 `io.github.lrobles917.servercraft.core`,
 per-OS paths in `paths`, the headless entry point in `headless`, each screen in
 `screens/<name>` with its own `Service` (`setup`, `server`), the built-in pack profile in
@@ -28,8 +28,9 @@ per-OS paths in `paths`, the headless entry point in `headless`, each screen in
 settings model and the RAM rules in `settings`, the Compose/env writers in `compose`, the
 server-files downloader in `download`, container-runtime detection in `runtime`, the
 container commands, preflight, whitelist sync and the voice chat address in `server`,
-start on its own per OS in `boot`, the theme preference in `theme`, and the window
-plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
+start on its own per OS in `boot`, looking for and installing new versions in `update`, the
+theme preference in `theme`, and the window plumbing (screen navigator, theme switcher,
+update bar) in `ui`. The friends' guide is
 `docs/joining.md`, the host's is `docs/hosting.md`. Next up: #6 (backups), #7 (pack updates), #11 (Windows and macOS).
 
 ## Decisions so far
@@ -106,7 +107,7 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
 - **Installers (decided in #19):** `./build-installers.sh` fills `dist/` (gitignored) with
   the `.msi`, `.rpm`, `.deb` and `.dmg`, both guides and `SHA256SUMS`. GitHub Actions
   (`installers.yml`) builds each on its own OS, because jpackage can't build for another
-  one, then installs, opens and uninstalls it (`packaging/check`). On a PR the Mac job
+  one, then installs, opens, updates and uninstalls it (`packaging/check`). On a PR the Mac job
   needs the `mac-installer` label. `./gradlew packageInstaller` builds this OS's alone.
   They are always built from **Temurin 25**: Fedora's JDK links its config and
   certificates into `/etc`. The version stays at 1.0.0 or above (jpackage refuses a Mac
@@ -114,6 +115,23 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   replacing the old version. Windows installs to `%LOCALAPPDATA%\ServerCraftApp`:
   uninstalling deletes the whole install folder, and `%LOCALAPPDATA%\ServerCraft` holds
   the cache. The installers are unsigned.
+- **Updates (decided in #36):** the app asks GitHub's `releases/latest` when the window opens
+  and every 6 hours (`updates.json` in the config folder turns it off), and shows a bar above
+  either screen. Nothing downloads until the user presses Update. `UpdateControl` is the
+  bar, `UpdateService` everything behind it. Rules to keep:
+  - The app's version is the one in `build.gradle.kts`, written into `version.txt`. Raise it
+    for every release, and tag the release `v<version>`: copies compare the two.
+  - Addresses are built from the version, never taken from GitHub's answer, and an installer
+    must match the SHA-256 GitHub lists for it. A release without the installer or its hash
+    only gets a link to its page. Installer file names (`InstallMethod`) must not change, or
+    released copies stop finding them.
+  - Windows can't replace a running app, so a script in `<cache>/updates` waits for
+    `jvm.dll` to be free, runs the `.msi` and opens ServerCraft again. Its result is read at
+    the next start. Linux runs `dnf` or `apt-get` through `pkexec`, then offers a restart.
+    Macs and source checkouts get the release page.
+  - An automatic check that fails stays silent, with no log entry.
+  - `SERVERCRAFT_UPDATE_TEST_SERVER=http://127.0.0.1:<port>` puts
+    `packaging/check/serve_pretend_release.py` in GitHub's place. Any other host is ignored.
 - **README downloads (#34):** publishing a release runs `readme-downloads.yml`, which points
   the README's links at it and commits that to `main`. Attach the installers and
   `SHA256SUMS` before publishing (`gh release create` with the files does), and don't edit

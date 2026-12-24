@@ -125,6 +125,8 @@ public final class ServerScreen extends Screen {
     private Timeline statusRefreshTimeline;
     private ServerLogTailer logTailer;
     private int logLineCount;
+    /** Starts, stops and restarts in progress; only touched on the UI thread. */
+    private int serverActionsRunning;
     private List<String> composeCommand = List.of();
     private ServerRuntimeState lastSeenState = ServerRuntimeState.STOPPED;
     private boolean whitelistAppliedForThisRun;
@@ -169,10 +171,8 @@ public final class ServerScreen extends Screen {
         consoleField.setPromptText("Console command, e.g. list or say hello");
         settingsButton.setOnAction(ignoredEvent -> openSetup.run());
         startButton.setOnAction(this::startServer);
-        stopButton.setOnAction(ignoredEvent ->
-                runCommand(() -> containerCommands().stopServer(), ignoredStop -> refreshStatus()));
-        restartButton.setOnAction(ignoredEvent ->
-                runCommand(() -> containerCommands().restartServer(), ignoredRestart -> refreshStatus()));
+        stopButton.setOnAction(ignoredEvent -> runServerAction(() -> containerCommands().stopServer()));
+        restartButton.setOnAction(ignoredEvent -> runServerAction(() -> containerCommands().restartServer()));
         sendConsoleButton.setOnAction(ignoredEvent -> sendConsoleCommand());
         consoleField.setOnAction(ignoredEvent -> sendConsoleCommand());
         startButton.getStyleClass().add("primary-button");
@@ -496,6 +496,7 @@ public final class ServerScreen extends Screen {
         final Optional<Integer> pendingMemoryChoice = memoryControl.takePendingChoice();
         final ServerMemoryService memoryChoiceService = new ServerMemoryService(
                 appPaths.getConfigDirectory().resolve("server.json"), memoryService, System.getenv());
+        serverActionsRunning++;
         backgroundTaskRunner.runInBackground(() -> {
             if (pendingMemoryChoice.isPresent()) {
                 final OperationResult<Void> saveResult = memoryChoiceService.saveMemoryChoice(pendingMemoryChoice);
@@ -512,6 +513,7 @@ public final class ServerScreen extends Screen {
                     .runPreflight(settings, hostPaths)
                     .map(preflightReport -> new StartCheck(settings, preflightReport));
         }, startCheckResult -> {
+            serverActionsRunning--;
             if (startCheckResult.isFailure()) {
                 errorReporter.reportError(startCheckResult.getError());
                 return;
@@ -558,6 +560,7 @@ public final class ServerScreen extends Screen {
 
     private void proceedToStart(final ServerSettings settings) {
         final String runtimeBinary = composeCommand.isEmpty() ? "" : composeCommand.getFirst();
+        serverActionsRunning++;
         backgroundTaskRunner.runInBackground(() -> {
             final OperationResult<String> keyResult =
                     envFileService.readCurseForgeApiKey(hostPaths.serverDataDirectory().resolve(".env"));
@@ -594,6 +597,7 @@ public final class ServerScreen extends Screen {
             return containerCommands().startServer()
                     .map(ignoredStart -> new StartOutcome(memoryResult.getValue(), voiceNote));
         }, startResult -> {
+            serverActionsRunning--;
             if (startResult.isFailure()) {
                 errorReporter.reportError(startResult.getError());
             } else {
@@ -669,6 +673,26 @@ public final class ServerScreen extends Screen {
         runCommand(() -> containerCommands().sendConsoleCommand(consoleCommand), answer -> {
             appendToLog("> " + consoleCommand);
             appendToLog(answer.isBlank() ? "(no answer)" : answer);
+        });
+    }
+
+    /**
+     * @return true while a start, stop or restart is under way. Closing ServerCraft then
+     *         could leave it half done
+     */
+    public boolean isServerBusy() {
+        return serverActionsRunning > 0;
+    }
+
+    private void runServerAction(final Supplier<OperationResult<Void>> serverAction) {
+        serverActionsRunning++;
+        backgroundTaskRunner.runInBackground(() -> runSafely(serverAction), actionResult -> {
+            serverActionsRunning--;
+            if (actionResult.isFailure()) {
+                errorReporter.reportError(actionResult.getError());
+                return;
+            }
+            refreshStatus();
         });
     }
 

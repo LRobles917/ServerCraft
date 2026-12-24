@@ -22,6 +22,7 @@ import io.github.lrobles917.servercraft.settings.SettingsFileService;
 import io.github.lrobles917.servercraft.settings.TunnelAddresses;
 import io.github.lrobles917.servercraft.settings.WorldType;
 import io.github.lrobles917.servercraft.ui.ThemeSwitcher;
+import io.github.lrobles917.servercraft.ui.UpdateControl;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Parent;
@@ -53,7 +54,8 @@ import javafx.stage.DirectoryChooser;
  * operators); and, optionally, play over the internet through playit.gg tunnels (#8):
  * the agent's secret key and the game and voice chat addresses. A collapsed Advanced
  * section takes the owner's optional CurseForge
- * instance folder, with a Browse button and a line saying what the folder holds.
+ * instance folder, with a Browse button and a line saying what the folder holds. Last
+ * comes ServerCraft's own version and its updates, which apply at once, not on Save.
  * Saving asks about added mods ServerCraft doesn't know ({@link ModSidesDialog}), then
  * runs {@link SetupService}, which writes {@code server.json}, the {@code .env}
  * once, and the generated compose.yaml.
@@ -70,6 +72,7 @@ public final class SetupScreen extends Screen {
     private final Consumer<String> onSaved;
     private final Consumer<String> webPageOpener;
     private final ThemeSwitcher themeSwitcher;
+    private final UpdateControl updateControl;
     private final SetupService setupService;
 
     private final PasswordField apiKeyField = new PasswordField();
@@ -91,6 +94,7 @@ public final class SetupScreen extends Screen {
      * @param backgroundTaskRunner runs the save and the folder check off the UI thread
      * @param errorReporter        where a failed save is reported
      * @param themeSwitcher        makes the moon/sun theme button in the header
+     * @param updateControl        makes the Updates section
      * @param onSaved              receives the one-line confirmation, then the window
      *                             switches to the server screen
      * @param webPageOpener        opens a web address in the user's default browser
@@ -100,6 +104,7 @@ public final class SetupScreen extends Screen {
             final BackgroundTaskRunner backgroundTaskRunner,
             final ErrorReporter errorReporter,
             final ThemeSwitcher themeSwitcher,
+            final UpdateControl updateControl,
             final Consumer<String> onSaved,
             final Consumer<String> webPageOpener) {
         super("Setup");
@@ -109,6 +114,7 @@ public final class SetupScreen extends Screen {
         this.onSaved = onSaved;
         this.webPageOpener = webPageOpener;
         this.themeSwitcher = themeSwitcher;
+        this.updateControl = updateControl;
         this.setupService = new SetupService(appPaths, isLinux());
     }
 
@@ -150,7 +156,8 @@ public final class SetupScreen extends Screen {
                 createServerSection(currentSettings),
                 createPlayersSection(currentSettings),
                 createInternetSection(currentSettings, setupService.isPlayitKeyStored()),
-                createAdvancedSection(currentSettings));
+                createAdvancedSection(currentSettings),
+                createSectionCard("UPDATES", updateControl.createSettingsContent()));
         columnBox.getStyleClass().add("setup-column");
         columnBox.setMaxWidth(640);
 

@@ -34,7 +34,7 @@ class HeadlessCommandParserTest {
 
         assertTrue(result.isFailure());
         assertTrue(result.getError().getSuggestedAction()
-                .contains("servercraft --headless <up|down|status|logs|backup>"));
+                .contains("servercraft --headless <up|down|status|logs|backup|update>"));
     }
 
     @Test
