@@ -33,6 +33,14 @@ public record ServerProfile(
     }
 
     /**
+     * @param newName what to call it instead
+     * @return a copy of this server with only its name changed
+     */
+    public ServerProfile withName(final String newName) {
+        return new ServerProfile(id, newName, worldFolder, settings, pack);
+    }
+
+    /**
      * @param newSettings the settings to have instead
      * @return a copy of this server with only its settings changed
      */

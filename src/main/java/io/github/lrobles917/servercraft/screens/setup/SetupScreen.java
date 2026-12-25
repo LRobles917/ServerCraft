@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.function.Consumer;
 
 import io.github.lrobles917.servercraft.compose.EnvFileService;
@@ -33,8 +34,12 @@ import javafx.scene.control.PasswordField;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -42,8 +47,10 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 
 /**
- * The setup screen, shown on first run and from the server screen's Settings button.
- * Five sections: the user's own CurseForge API key; the pack ({@link PackControl}), the
+ * The setup form, for the first server, a saved one or a new one ({@link SetupTarget}).
+ * The first time everything is on one page. After that a saved server's form has two tabs,
+ * <em>This server</em> and <em>This PC</em>, and a new one has only the server's part.
+ * Sections: the user's own CurseForge API key; the pack ({@link PackControl}), the
  * built-in one or a CurseForge instance, with a line saying what it holds; the server's
  * name in the server list and its world type ({@link WorldTypeControl}); who can join
  * (whitelist and operators); and, optionally, play over the internet through playit.gg
@@ -64,10 +71,15 @@ public final class SetupScreen extends Screen {
     private final Consumer<String> onSaved;
     private final Consumer<String> webPageOpener;
     private final ThemeSwitcher themeSwitcher;
+    private final SetupTarget target;
+    private final Runnable onCancelled;
     private final SetupService setupService;
 
     private final PasswordField apiKeyField = new PasswordField();
+    private final TextField serverNameField = new TextField();
     private final TextField motdField = new TextField();
+    private final TextField gamePortField = new TextField();
+    private final TextField voicePortField = new TextField();
     private final TextArea whitelistField = new TextArea();
     private final TextArea operatorsField = new TextArea();
     private final PasswordField playitKeyField = new PasswordField();
@@ -81,14 +93,19 @@ public final class SetupScreen extends Screen {
     private WorldTypeControl worldTypeControl;
     /** The pack the form is filled in for, so its world types and default name follow the choice. */
     private PackDefinition shownPack;
+    /** The name filled in for a new server, so a typed one is never replaced. */
+    private String suggestedServerName = "";
+    private int sectionCount;
 
     /**
      * @param appPaths             the per-OS paths the setup saves into
      * @param backgroundTaskRunner runs the save and the folder check off the UI thread
      * @param errorReporter        where a failed save is reported
      * @param themeSwitcher        makes the moon/sun theme button in the header
+     * @param target               the server the form is about
      * @param onSaved              receives the one-line confirmation, then the window
-     *                             switches to the server screen
+     *                             goes back to where the form was opened
+     * @param onCancelled          goes back without saving; unused for the first server
      * @param webPageOpener        opens a web address in the user's default browser
      */
     public SetupScreen(
@@ -96,7 +113,9 @@ public final class SetupScreen extends Screen {
             final BackgroundTaskRunner backgroundTaskRunner,
             final ErrorReporter errorReporter,
             final ThemeSwitcher themeSwitcher,
+            final SetupTarget target,
             final Consumer<String> onSaved,
+            final Runnable onCancelled,
             final Consumer<String> webPageOpener) {
         super("Setup");
         this.appPaths = appPaths;
@@ -105,7 +124,9 @@ public final class SetupScreen extends Screen {
         this.onSaved = onSaved;
         this.webPageOpener = webPageOpener;
         this.themeSwitcher = themeSwitcher;
-        this.setupService = new SetupService(appPaths, isLinux());
+        this.target = target;
+        this.onCancelled = onCancelled;
+        this.setupService = new SetupService(appPaths, isLinux(), target);
     }
 
     @Override
@@ -124,10 +145,17 @@ public final class SetupScreen extends Screen {
         final boolean isKeyStored = storedKeyResult.isSuccess()
                 && !storedKeyResult.getValue().isBlank();
 
-        final Label titleLabel = new Label("Set up your server");
+        final Label titleLabel = new Label(switch (target.kind()) {
+            case FIRST_SERVER -> "Set up your server";
+            case EXISTING_SERVER -> "Settings";
+            case NEW_SERVER -> "Add a server";
+        });
         titleLabel.getStyleClass().add("screen-title");
-        final Label subtitleLabel = new Label(
-                "You can change these later from Settings on the server screen.");
+        final Label subtitleLabel = new Label(switch (target.kind()) {
+            case FIRST_SERVER -> "You can change these later from Settings on the server screen.";
+            case EXISTING_SERVER -> server.name() + ". Changes apply the next time it starts.";
+            case NEW_SERVER -> "It gets its own world. Only one server runs at a time, at the same address.";
+        });
         subtitleLabel.getStyleClass().add("screen-subtitle");
         subtitleLabel.setWrapText(true);
         final Region titleSpacer = new Region();
@@ -139,19 +167,49 @@ public final class SetupScreen extends Screen {
         saveButton.getStyleClass().add("primary-button");
         saveButton.setDefaultButton(true);
         saveButton.setOnAction(ignoredEvent -> saveSetup(currentSettings));
-        final HBox footerColumn = new HBox(saveButton);
+        final HBox footerColumn = new HBox(10);
+        if (target.kind() != SetupTarget.Kind.FIRST_SERVER) {
+            saveButton.setText(target.kind() == SetupTarget.Kind.NEW_SERVER ? "Add the server" : "Save");
+            final Button cancelButton = new Button("Cancel");
+            cancelButton.setCancelButton(true);
+            cancelButton.setOnAction(ignoredEvent -> onCancelled.run());
+            footerColumn.getChildren().add(cancelButton);
+        }
+        footerColumn.getChildren().add(saveButton);
         footerColumn.setAlignment(Pos.CENTER_RIGHT);
         footerColumn.setMaxWidth(640);
         final StackPane footerBar = new StackPane(footerColumn);
         footerBar.getStyleClass().add("setup-footer");
 
-        final VBox columnBox = new VBox(
-                headerBox,
-                createKeySection(isKeyStored),
-                createPackSection(server),
-                createServerSection(server),
-                createPlayersSection(currentSettings),
-                createInternetSection(currentSettings, setupService.isPlayitKeyStored()));
+        final VBox columnBox = new VBox(headerBox);
+        switch (target.kind()) {
+            case FIRST_SERVER -> columnBox.getChildren().addAll(
+                    createKeySection(isKeyStored),
+                    createPackSection(server),
+                    createServerSection(server),
+                    createPlayersSection(currentSettings),
+                    createInternetSection(currentSettings, setupService.isPlayitKeyStored()));
+            case NEW_SERVER -> columnBox.getChildren().addAll(
+                    createPackSection(server),
+                    createServerSection(server),
+                    createPlayersSection(currentSettings));
+            case EXISTING_SERVER -> {
+                final VBox serverSections = new VBox(12,
+                        createPackSection(server),
+                        createServerSection(server),
+                        createPlayersSection(currentSettings));
+                final VBox computerSections = new VBox(12,
+                        createKeySection(isKeyStored),
+                        createInternetSection(currentSettings, setupService.isPlayitKeyStored()),
+                        createPortsSection());
+                columnBox.getChildren().addAll(
+                        createTabRow(serverSections, computerSections), serverSections, computerSections);
+            }
+        }
+        gamePortField.setText(String.valueOf(currentSettings.gamePort()));
+        voicePortField.setText(String.valueOf(currentSettings.voicePort()));
+        gameTunnelField.setText(currentSettings.tunnelAddresses().gameAddress().orElse(""));
+        voiceTunnelField.setText(currentSettings.tunnelAddresses().voiceAddress().orElse(""));
         columnBox.getStyleClass().add("setup-column");
         columnBox.setMaxWidth(640);
 
@@ -172,6 +230,41 @@ public final class SetupScreen extends Screen {
         return screenPane;
     }
 
+    /** Two buttons that show one part of the form at a time. Save stores both. */
+    private static HBox createTabRow(final VBox serverSections, final VBox computerSections) {
+        final ToggleGroup tabs = new ToggleGroup();
+        final ToggleButton serverTab = new ToggleButton("This server");
+        final ToggleButton computerTab = new ToggleButton("This PC");
+        for (final ToggleButton tab : List.of(serverTab, computerTab)) {
+            tab.setToggleGroup(tabs);
+            tab.getStyleClass().add("form-tab");
+        }
+        for (final VBox sections : List.of(serverSections, computerSections)) {
+            sections.managedProperty().bind(sections.visibleProperty());
+        }
+        serverTab.setSelected(true);
+        computerSections.setVisible(false);
+        tabs.selectedToggleProperty().addListener((observable, previousTab, newTab) -> {
+            if (newTab == null) {
+                // One of the two is always chosen.
+                tabs.selectToggle(previousTab);
+                return;
+            }
+            serverSections.setVisible(newTab == serverTab);
+            computerSections.setVisible(newTab == computerTab);
+        });
+        return new HBox(6, serverTab, computerTab);
+    }
+
+    private VBox createPortsSection() {
+        final VBox gameColumn = new VBox(6, createFieldLabel("Minecraft (TCP)"), gamePortField);
+        final VBox voiceColumn = new VBox(6, createFieldLabel("Voice chat (UDP)"), voicePortField);
+        return createSectionCard("PORTS",
+                createColumns(gameColumn, voiceColumn),
+                createFieldNote("Every server uses these. Change one only if another program has it."
+                        + " Friends who join through playit.gg don't notice."));
+    }
+
     private VBox createKeySection(final boolean isKeyStored) {
         apiKeyField.setPromptText(isKeyStored ? "Stored. Leave empty to keep it" : "Paste your key");
         final Hyperlink apiKeysLink = new Hyperlink("Get a key on the CurseForge console \u2197");
@@ -186,7 +279,7 @@ public final class SetupScreen extends Screen {
         keyNote.getStyleClass().add("field-note");
         final FlowPane keyNoteRow = new FlowPane(8, 0, keyNote, apiKeysLink);
         keyNoteRow.setAlignment(Pos.BASELINE_LEFT);
-        return createSectionCard("1 \u00b7 CURSEFORGE KEY",
+        return createSectionCard("CURSEFORGE KEY",
                 createFieldLabel("API key"),
                 apiKeyField,
                 keyNoteRow);
@@ -196,7 +289,7 @@ public final class SetupScreen extends Screen {
         packControl = new PackControl(setupService.getCurrentPackChoice(server), () -> checkPack(server));
         packCheckLabel.setWrapText(true);
         packCheckLabel.setMaxWidth(Double.MAX_VALUE);
-        return createSectionCard("2 \u00b7 PACK",
+        return createSectionCard("PACK",
                 createFieldLabel("What the server runs"),
                 packControl.getRootNode(),
                 packCheckLabel,
@@ -214,11 +307,19 @@ public final class SetupScreen extends Screen {
         worldTypeNote.getStyleClass().add("field-note");
         final HBox worldTypeLabelRow = new HBox(8, createFieldLabel("World type"), worldTypeNote);
         worldTypeLabelRow.setAlignment(Pos.BASELINE_LEFT);
-        return createSectionCard("3 \u00b7 SERVER",
+        final VBox serverSection = createSectionCard("SERVER",
                 createFieldLabel("Name in the server list"),
                 motdField,
                 worldTypeLabelRow,
                 worldTypeBox);
+        if (target.kind() != SetupTarget.Kind.FIRST_SERVER) {
+            serverNameField.setText(server.name());
+            suggestedServerName = server.name();
+            // Right under the heading; the first server is simply named after its pack.
+            serverSection.getChildren().addAll(1, List.of(
+                    createFieldLabel("Name in ServerCraft"), serverNameField));
+        }
+        return serverSection;
     }
 
     /** Lists the shown pack's world types, on the server's own when it is still the server's pack. */
@@ -244,15 +345,9 @@ public final class SetupScreen extends Screen {
         final VBox operatorsColumn = new VBox(6,
                 createFieldLabel("Operators"), operatorsField,
                 createFieldNote("Can run commands in game. Kept to this list too."));
-        HBox.setHgrow(whitelistColumn, Priority.ALWAYS);
-        HBox.setHgrow(operatorsColumn, Priority.ALWAYS);
-        whitelistColumn.setMaxWidth(Double.MAX_VALUE);
-        operatorsColumn.setMaxWidth(Double.MAX_VALUE);
-        whitelistColumn.setPrefWidth(0);
-        operatorsColumn.setPrefWidth(0);
-        final HBox playersRow = new HBox(12, whitelistColumn, operatorsColumn);
+        final GridPane playersRow = createColumns(whitelistColumn, operatorsColumn);
 
-        return createSectionCard("4 \u00b7 WHO CAN JOIN", playersRow);
+        return createSectionCard("WHO CAN JOIN", playersRow);
     }
 
     private VBox createInternetSection(final ServerSettings currentSettings, final boolean isPlayitKeyStored) {
@@ -274,9 +369,7 @@ public final class SetupScreen extends Screen {
         removePlayitKeyCheckBox.selectedProperty().addListener((observable, wasSelected, isSelected) ->
                 playitKeyField.setDisable(isSelected));
 
-        gameTunnelField.setText(currentSettings.tunnelAddresses().gameAddress().orElse(""));
         gameTunnelField.setPromptText("e.g. name.tun.ply.gg");
-        voiceTunnelField.setText(currentSettings.tunnelAddresses().voiceAddress().orElse(""));
         voiceTunnelField.setPromptText("e.g. name.tun.ply.gg:49253");
         final VBox gameColumn = new VBox(6,
                 createFieldLabel("Address friends type"), gameTunnelField,
@@ -284,15 +377,9 @@ public final class SetupScreen extends Screen {
         final VBox voiceColumn = new VBox(6,
                 createFieldLabel("Voice chat tunnel"), voiceTunnelField,
                 createFieldNote("Your voice chat (UDP) tunnel, with its port."));
-        HBox.setHgrow(gameColumn, Priority.ALWAYS);
-        HBox.setHgrow(voiceColumn, Priority.ALWAYS);
-        gameColumn.setMaxWidth(Double.MAX_VALUE);
-        voiceColumn.setMaxWidth(Double.MAX_VALUE);
-        gameColumn.setPrefWidth(0);
-        voiceColumn.setPrefWidth(0);
-        final HBox addressRow = new HBox(12, gameColumn, voiceColumn);
+        final GridPane addressRow = createColumns(gameColumn, voiceColumn);
 
-        return createSectionCard("5 \u00b7 PLAY OVER THE INTERNET (OPTIONAL)",
+        return createSectionCard("PLAY OVER THE INTERNET (OPTIONAL)",
                 sectionNote,
                 keyLabelRow,
                 playitKeyField,
@@ -348,7 +435,22 @@ public final class SetupScreen extends Screen {
         if (motdField.getText().trim().equals(ServerSettings.createDefaultMotd(previousPack.packName()))) {
             motdField.setText(ServerSettings.createDefaultMotd(chosenPack.packName()));
         }
+        if (target.kind() == SetupTarget.Kind.NEW_SERVER
+                && serverNameField.getText().trim().equals(suggestedServerName)) {
+            suggestServerName(chosenPack);
+        }
         showWorldTypes(server);
+    }
+
+    private void suggestServerName(final PackDefinition chosenPack) {
+        backgroundTaskRunner.runInBackground(
+                () -> OperationResult.success(setupService.suggestServerName(chosenPack)),
+                nameResult -> {
+                    if (nameResult.isSuccess() && shownPack.equals(chosenPack)) {
+                        suggestedServerName = nameResult.getValue();
+                        serverNameField.setText(suggestedServerName);
+                    }
+                });
     }
 
     private void showPackCheck(final String checkText, final String checkStyle) {
@@ -358,8 +460,22 @@ public final class SetupScreen extends Screen {
         packCheckLabel.setText(checkText);
     }
 
-    private static VBox createSectionCard(final String headingText, final Node... sectionContent) {
-        final Label headingLabel = new Label(headingText);
+    /** Two equal columns, as tall as their wrapped notes need at that width. */
+    private static GridPane createColumns(final VBox leftColumn, final VBox rightColumn) {
+        final GridPane columns = new GridPane(12, 0);
+        final ColumnConstraints halfWidth = new ColumnConstraints();
+        halfWidth.setPercentWidth(50);
+        columns.getColumnConstraints().addAll(halfWidth, halfWidth);
+        columns.addRow(0, leftColumn, rightColumn);
+        return columns;
+    }
+
+    private VBox createSectionCard(final String headingText, final Node... sectionContent) {
+        sectionCount++;
+        // The first setup is done from top to bottom, so there the sections are numbered.
+        final Label headingLabel = new Label(target.kind() == SetupTarget.Kind.FIRST_SERVER
+                ? sectionCount + " \u00b7 " + headingText
+                : headingText);
         headingLabel.getStyleClass().add("section-heading");
         final VBox sectionCard = new VBox(headingLabel);
         sectionCard.getChildren().addAll(sectionContent);
@@ -386,6 +502,17 @@ public final class SetupScreen extends Screen {
             errorReporter.reportError(worldTypeResult.getError());
             return;
         }
+        final OptionalInt gamePort = parsePort(gamePortField);
+        final OptionalInt voicePort = parsePort(voicePortField);
+        if (gamePort.isEmpty() || voicePort.isEmpty()) {
+            errorReporter.reportError(new UserFacingError(
+                    "That is not a port",
+                    "A port is a number from 1 to 65535.",
+                    "",
+                    "The usual ones are 25565 for Minecraft and 24454 for voice chat."));
+            return;
+        }
+        final String serverName = serverNameField.getText().trim();
         final Optional<Path> instanceDirectory = packControl.getChosenInstanceDirectory();
         final String motdText = motdField.getText().trim();
         final List<String> whitelistedPlayers = splitLines(whitelistField.getText());
@@ -396,12 +523,12 @@ public final class SetupScreen extends Screen {
         final TunnelAddresses tunnelAddresses = new TunnelAddresses(
                 Optional.of(gameTunnelField.getText()), Optional.of(voiceTunnelField.getText()));
         askAboutUnknownMods(instanceDirectory, () -> backgroundTaskRunner.runInBackground(
-                () -> setupService.saveSetup(new ServerSettings(
+                () -> setupService.saveSetup(serverName, new ServerSettings(
                         instanceDirectory,
                         currentSettings.memoryGigabytes(),
                         worldTypeResult.getValue(),
-                        currentSettings.gamePort(),
-                        currentSettings.voicePort(),
+                        gamePort.getAsInt(),
+                        voicePort.getAsInt(),
                         motdText,
                         whitelistedPlayers,
                         operators,
@@ -452,6 +579,15 @@ public final class SetupScreen extends Screen {
                     }
                     continueSaving.run();
                 });
+    }
+
+    private static OptionalInt parsePort(final TextField portField) {
+        try {
+            final int port = Integer.parseInt(portField.getText().trim());
+            return port >= 1 && port <= 65535 ? OptionalInt.of(port) : OptionalInt.empty();
+        } catch (final NumberFormatException notANumber) {
+            return OptionalInt.empty();
+        }
     }
 
     private static List<String> splitLines(final String fieldText) {

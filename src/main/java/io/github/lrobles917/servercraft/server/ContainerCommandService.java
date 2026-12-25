@@ -27,6 +27,7 @@ import io.github.lrobles917.servercraft.runtime.CommandRunner;
  */
 public final class ContainerCommandService implements Service {
 
+    private static final Pattern COLOUR_CODE = Pattern.compile("\u001B\\[[0-9;]*m");
     /**
      * The container name the generated compose.yaml pins.
      */
@@ -174,7 +175,7 @@ public final class ContainerCommandService implements Service {
      * Sends one console command over RCON, inside the container.
      *
      * @param consoleCommand the command, e.g. {@code list} or {@code say hello}
-     * @return the command's answer
+     * @return the command's answer, without the terminal colours rcon-cli adds
      */
     public OperationResult<String> sendConsoleCommand(final String consoleCommand) {
         final String trimmedCommand = Objects.requireNonNull(consoleCommand, "consoleCommand").trim();
@@ -191,7 +192,7 @@ public final class ContainerCommandService implements Service {
         runtimeArguments.add("rcon-cli");
         runtimeArguments.addAll(List.of(trimmedCommand.split("\\s+")));
         return runRuntime(runtimeArguments, "The console command failed")
-                .map(commandOutput -> commandOutput.output().trim());
+                .map(commandOutput -> COLOUR_CODE.matcher(commandOutput.output()).replaceAll("").trim());
     }
 
     /**

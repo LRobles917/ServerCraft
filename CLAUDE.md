@@ -23,7 +23,7 @@ project: `./servercraft.sh` opens the window, or runs `--headless
 <up|down|status|logs|backup|profiles>` (backup arrives with #6); core types live in
 `io.github.lrobles917.servercraft.core`,
 per-OS paths in `paths`, the headless entry point in `headless`, each screen in
-`screens/<name>` with its own `Service` (`setup`, `server`), the pack model and the built-in
+`screens/<name>` with its own `Service` (`setup`, `server`, `servers`), the pack model and the built-in
 pack in `pack`, the CurseForge instance reader in `instance`, a minimal JSON parser in `json`, the
 settings model and the RAM rules in `settings`, the saved servers in `profile`, the Compose/env writers in `compose`, the
 server-files downloader in `download`, container-runtime detection in `runtime`, the
@@ -123,6 +123,20 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
     That file also holds the sign-in: read only `minecraftRoot`, never log the rest. Its
     Windows and macOS places are untested (#11).
   - `CURSEFORGE_FILES` also downloads mods CurseForge gives no download link for.
+- **The Servers screen and swapping (decided in #42):** the server screen's title is the active
+  server, with a *Switch server* menu; *All servers…* opens a card for each.
+  - `ServerSwapService` checks the wanted server first, stops the running one, then switches.
+    A stop that fails switches nothing. Starting is the usual Start, and *Switch back* stays
+    until the new server runs.
+  - `SetupTarget` says what the setup form is about: the first server, a saved one, or a new
+    one. Its *This PC* part (keys, ports, tunnel) is shared by every server. `compose.yaml` is
+    only rewritten when the saved server is the active one.
+  - Copy, delete and measure a server's folder only through `WorldFolderService`: under Podman
+    that is `podman unshare`. A copy becomes a server only when it is complete
+    (`prepareProfile`, copy, `addProfile`), and a deletion removes the folder before the
+    profile, so one that stopped halfway can be repeated. The active server can't be deleted.
+  - `JoinTextService` writes *Copy for friends*. Links use
+    `curseforge.com/projects/<id>`, so no slug is needed.
 - **Java version (#40):** `JavaVersionService` asks Mojang's version list once, when a pack is
   chosen; the answer picks the image tag (`java8` to `java25`) and is kept in the definition.
 - **World type names (#40):** Minecraft 1.19 renamed `default` to `minecraft:normal` and

@@ -89,7 +89,11 @@ class ProfileStoreServiceTest {
     }
 
     private OperationResult<ServerProfile> createProfile(final String name) {
-        return profileStore.createProfile(name, BUILT_IN_PACK, Optional.empty());
+        return profileStore.loadActiveProfile().flatMap(activeProfile -> profileStore.createProfile(
+                name,
+                activeProfile.settings().createSettingsForNewServer(
+                        Optional.empty(), name.trim(), WorldType.SKY_VAULTS),
+                BUILT_IN_PACK));
     }
 
     private static <T> T requireSuccess(final OperationResult<T> result) {
@@ -233,7 +237,7 @@ class ProfileStoreServiceTest {
         for (final String badName : List.of("", "  ", "second WORLD", "two\nlines", "x".repeat(61))) {
             final OperationResult<ServerProfile> createResult = createProfile(badName);
             assertTrue(createResult.isFailure(), badName);
-            assertEquals("The server could not be added", createResult.getError().getErrorTitle());
+            assertEquals("That name can't be used", createResult.getError().getErrorTitle());
         }
         assertEquals(2, requireSuccess(profileStore.listProfiles()).size());
     }
@@ -245,6 +249,51 @@ class ProfileStoreServiceTest {
 
         assertEquals("second-world-2", requireSuccess(createProfile("Second world")).id());
         assertEquals("second-world-3", requireSuccess(createProfile("Second: world!")).id());
+    }
+
+    @Test
+    void renamingKeepsTheFoldersAndRefusesAnotherServersName() throws IOException {
+        writeSingleServerFile();
+        final ServerProfile secondProfile = requireSuccess(createProfile("Second world"));
+
+        final ServerProfile renamedProfile =
+                requireSuccess(profileStore.renameProfile("second-world", " SECOND World "));
+
+        assertEquals("SECOND World", renamedProfile.name());
+        assertEquals(secondProfile.withName("SECOND World"),
+                requireSuccess(profileStore.loadProfileById("second-world")));
+        assertTrue(profileStore.renameProfile(FIRST_ID, "second world").isFailure());
+        assertTrue(profileStore.renameProfile("../profiles/second-world", "Other").isFailure());
+    }
+
+    @Test
+    void aSuggestedNameIsAlwaysFree() throws IOException {
+        writeSingleServerFile();
+        assertEquals("Second world", profileStore.suggestName("Second world"));
+        requireSuccess(createProfile("Second world"));
+        assertEquals("Second world 2", profileStore.suggestName("Second world"));
+        requireSuccess(createProfile("second world 2"));
+        assertEquals("Second world 3", profileStore.suggestName("Second world"));
+        requireSuccess(createProfile(profileStore.suggestName("x".repeat(80))));
+    }
+
+    @Test
+    void onlyAnInactiveServerCanBeForgottenAndItsWorldStays() throws IOException {
+        writeSingleServerFile();
+        final ServerProfile secondProfile = requireSuccess(createProfile("Second world"));
+        final Path worldFile = dataDirectory.resolve("servers/second-world/data/world/level.dat");
+        Files.createDirectories(worldFile.getParent());
+        Files.writeString(worldFile, "world");
+
+        assertTrue(profileStore.deleteProfile(FIRST_ID).isFailure());
+        assertTrue(profileStore.deleteProfile("..").isFailure());
+        requireSuccess(profileStore.deleteProfile("second-world"));
+
+        assertEquals(List.of(FIRST_ID),
+                requireSuccess(profileStore.listProfiles()).stream().map(ProfileEntry::id).toList());
+        assertFalse(Files.exists(getProfileFile("second-world").getParent()));
+        assertTrue(Files.exists(worldFile));
+        assertEquals(dataDirectory.resolve("servers/second-world"), profileStore.getServerFolder(secondProfile));
     }
 
     @Test

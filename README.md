@@ -49,6 +49,8 @@ You don't need to install Java or the modpack to host. Starting the server accep
 - Runs Vault Hunters out of the box, or another pack you installed with CurseForge, if its
   author publishes server files.
 - Starts and stops the server, with a live log and a console.
+- Keeps several servers, each with its own world and pack, and swaps between them at the
+  same address.
 - Suggests how much RAM to use, and lets you change it before each start.
 - Manages the whitelist and operators.
 - Connects friends through a playit.gg tunnel, including Simple Voice Chat.

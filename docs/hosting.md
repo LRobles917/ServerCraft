@@ -98,8 +98,29 @@ The first start downloads about 300 MB plus the server itself, so give it severa
 The log shows how far unpacking the server files is.
 Press **Stop** before you shut the computer down, so the world is saved.
 
+**Copy for friends** copies a message with the pack, its version, the mods to add and the
+address, ready to paste in your chat.
+
 To have the server come back by itself, tick **Start when I log in** (on Linux, **Start
 when this PC boots**).
+
+## 5. Host more than one server
+
+ServerCraft can keep several servers, each with its own world, pack, players and RAM. One
+runs at a time, and all of them use the same address, so your friends never change it.
+
+- **Add one:** **Switch server → Add a server…**, choose its pack, then **Add the server**.
+  The key, the tunnel and the ports are this PC's, so you don't enter them again.
+- **Swap:** choose it under **Switch server**. If one is running, ServerCraft says who is
+  online and asks first, then stops it, saves its world and starts the other. Until the new
+  one runs, **Switch back** returns to the one before. Friends need the other server's pack:
+  send them **Copy for friends** again.
+- **Rename, copy or delete one:** **Switch server → All servers…**, then **More**. A copy can
+  include the world, which is a good way to try something risky. Deleting a server deletes
+  its world for good, and only works while another server is the active one.
+
+**Settings…** has two parts: **This server** for its name, pack and players, and **This PC**
+for what all servers share.
 
 ## Update or remove ServerCraft
 

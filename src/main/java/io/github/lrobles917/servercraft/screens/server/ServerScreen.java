@@ -3,6 +3,7 @@ package io.github.lrobles917.servercraft.screens.server;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.function.Consumer;
@@ -21,9 +22,11 @@ import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Screen;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.download.CurseForgeFileService;
+import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.profile.ProfileEntry;
 import io.github.lrobles917.servercraft.profile.ProfilePackService;
 import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.profile.ServerProfile;
@@ -33,17 +36,21 @@ import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
 import io.github.lrobles917.servercraft.runtime.RuntimeDetection;
 import io.github.lrobles917.servercraft.server.ContainerCommandService;
 import io.github.lrobles917.servercraft.server.HostNameResolver;
+import io.github.lrobles917.servercraft.server.JoinTextService;
 import io.github.lrobles917.servercraft.server.PlayerListSyncService;
 import io.github.lrobles917.servercraft.server.PreflightIssue;
 import io.github.lrobles917.servercraft.server.PreflightReport;
 import io.github.lrobles917.servercraft.server.PreflightService;
+import io.github.lrobles917.servercraft.server.ProfileSwitchService;
 import io.github.lrobles917.servercraft.server.ServerFilesUnpackOutcome;
 import io.github.lrobles917.servercraft.server.ServerFilesUnpackService;
 import io.github.lrobles917.servercraft.server.ServerLogTailer;
 import io.github.lrobles917.servercraft.server.ServerRuntimeState;
 import io.github.lrobles917.servercraft.server.ServerStatusDetail;
 import io.github.lrobles917.servercraft.server.ServerStatusService;
+import io.github.lrobles917.servercraft.server.ServerSwapService;
 import io.github.lrobles917.servercraft.server.StartPreparationService;
+import io.github.lrobles917.servercraft.server.SwapQuestion;
 import io.github.lrobles917.servercraft.server.VoiceChatAddressService;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
@@ -52,14 +59,17 @@ import io.github.lrobles917.servercraft.ui.ThemeSwitcher;
 import javafx.animation.KeyFrame;
 import javafx.animation.PauseTransition;
 import javafx.animation.Timeline;
-import javafx.event.ActionEvent;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
@@ -76,7 +86,8 @@ import javafx.util.Duration;
  * Copy button and the playit.gg tunnel's state (#8), the RAM control (#10, see
  * {@link MemoryControl}), Start, Stop and Restart, the "Start when this PC boots"
  * switch (#8, see {@link BootStartService}), a live log pane that follows the
- * container log, and a console line that talks over RCON. Every container call runs off
+ * container log, and a console line that talks over RCON. The header names the active
+ * server, with a menu that swaps it for another one (#42). Every container call runs off
  * the UI thread; a failure becomes a dialog plus a log entry, and a preflight warning
  * asks for a confirmation instead of stopping Start (#10).
  */
@@ -92,12 +103,14 @@ public final class ServerScreen extends Screen {
     private static final String CHECK_FOUND_STYLE = "check-found";
     private static final String CHECK_PROBLEM_STYLE = "check-problem";
     private static final String FIELD_NOTE_STYLE = "field-note";
+    private static final String COPY_JOIN_TEXT = "Copy for friends";
+    private static final String COPY_ADDRESS_TEXT = "Copy";
     private static final String GETTING_READY_TEXT = "getting ready";
 
     private final AppPathsService appPaths;
     private final BackgroundTaskRunner backgroundTaskRunner;
     private final ErrorReporter errorReporter;
-    private final Runnable openSetup;
+    private final ServerNavigation navigation;
     private final ThemeSwitcher themeSwitcher;
 
     private final CommandRunner commandRunner = new ProcessCommandRunner();
@@ -124,8 +137,14 @@ public final class ServerScreen extends Screen {
     private final TextField consoleField = new TextField();
     private final Button sendConsoleButton = new Button("Send");
     private final Button settingsButton = new Button("Settings\u2026");
+    private final Label titleLabel = new Label("ServerCraft");
+    private final MenuButton switchMenu = new MenuButton("Switch server");
+    private final Label switchBackLabel = new Label();
+    private final Button switchBackButton = new Button();
+    private final HBox switchBackRow = new HBox(switchBackLabel, switchBackButton);
+    private final Button copyJoinTextButton = new Button(COPY_JOIN_TEXT);
     private final Label shareAddressLabel = new Label("-");
-    private final Button copyAddressButton = new Button("Copy");
+    private final Button copyAddressButton = new Button(COPY_ADDRESS_TEXT);
     private final Label tunnelStateLabel = new Label();
 
     private Timeline statusRefreshTimeline;
@@ -135,26 +154,45 @@ public final class ServerScreen extends Screen {
     private ServerRuntimeState lastSeenState = ServerRuntimeState.STOPPED;
     private boolean whitelistAppliedForThisRun;
     private boolean isTunnelConfigured;
-    private boolean isStartInProgress;
+    /** What Start or a switch is doing; blank when neither is. */
+    private String busyText = "";
+    /** The server a switch stopped, until the new one runs. */
+    private Optional<ServerProfile> stoppedServer = Optional.empty();
+
+    /**
+     * Where the header's buttons lead.
+     *
+     * @param openSettings shows the active server's settings
+     * @param openServers  shows every saved server
+     * @param addServer    shows the form for a new server
+     */
+    public record ServerNavigation(Runnable openSettings, Runnable openServers, Runnable addServer) {
+
+        public ServerNavigation {
+            Objects.requireNonNull(openSettings, "openSettings");
+            Objects.requireNonNull(openServers, "openServers");
+            Objects.requireNonNull(addServer, "addServer");
+        }
+    }
 
     /**
      * @param appPaths            the per-OS paths the generated server lives in
      * @param backgroundTaskRunner runs every container call off the UI thread
      * @param errorReporter       where failures are reported
      * @param themeSwitcher       makes the moon/sun theme button in the header
-     * @param openSetup           shows the setup screen
+     * @param navigation          where the header's buttons lead
      */
     public ServerScreen(
             final AppPathsService appPaths,
             final BackgroundTaskRunner backgroundTaskRunner,
             final ErrorReporter errorReporter,
             final ThemeSwitcher themeSwitcher,
-            final Runnable openSetup) {
+            final ServerNavigation navigation) {
         super("ServerCraft");
         this.appPaths = appPaths;
         this.backgroundTaskRunner = backgroundTaskRunner;
         this.errorReporter = errorReporter;
-        this.openSetup = openSetup;
+        this.navigation = navigation;
         this.themeSwitcher = themeSwitcher;
         this.profileStore = new ProfileStoreService(appPaths);
         this.memoryControl = new MemoryControl(
@@ -178,8 +216,8 @@ public final class ServerScreen extends Screen {
         logArea.setWrapText(true);
         logArea.getStyleClass().add("server-log");
         consoleField.setPromptText("Console command, e.g. list or say hello");
-        settingsButton.setOnAction(ignoredEvent -> openSetup.run());
-        startButton.setOnAction(this::startServer);
+        settingsButton.setOnAction(ignoredEvent -> navigation.openSettings().run());
+        startButton.setOnAction(ignoredEvent -> startServer());
         stopButton.setOnAction(ignoredEvent ->
                 runCommand(() -> containerCommands().stopServer(), ignoredStop -> refreshStatus()));
         restartButton.setOnAction(ignoredEvent ->
@@ -190,12 +228,14 @@ public final class ServerScreen extends Screen {
         statusLabel.getStyleClass().add("status-pill");
         setStatusTone(STATUS_STOPPED_STYLE);
 
-        final Label titleLabel = new Label("ServerCraft");
         titleLabel.getStyleClass().add("screen-title");
+        statusLabel.setMinWidth(Region.USE_PREF_SIZE);
+        switchMenu.setMinWidth(Region.USE_PREF_SIZE);
+        settingsButton.setMinWidth(Region.USE_PREF_SIZE);
         final Region headerSpacer = new Region();
         HBox.setHgrow(headerSpacer, Priority.ALWAYS);
         final HBox headerRow = new HBox(12, titleLabel, statusLabel, headerSpacer,
-                themeSwitcher.createToggleButton(), settingsButton);
+                themeSwitcher.createToggleButton(), switchMenu, settingsButton);
         headerRow.getStyleClass().add("server-row");
 
         final Label playersHeading = new Label("Online:");
@@ -220,10 +260,17 @@ public final class ServerScreen extends Screen {
         copyAddressButton.setVisible(false);
         tunnelStateLabel.managedProperty().bind(tunnelStateLabel.visibleProperty());
         tunnelStateLabel.setVisible(false);
-        final HBox shareRow = new HBox(8, shareHeading, shareAddressLabel, copyAddressButton, tunnelStateLabel);
+        copyJoinTextButton.setTooltip(new Tooltip(
+                "Copies the pack, its version, the mods to add and the address, to send to your friends"));
+        copyJoinTextButton.setOnAction(ignoredEvent -> copyJoinText());
+        copyJoinTextButton.setMinWidth(Region.USE_PREF_SIZE);
+        final Region shareSpacer = new Region();
+        HBox.setHgrow(shareSpacer, Priority.ALWAYS);
+        final HBox shareRow = new HBox(8, shareHeading, shareAddressLabel, copyAddressButton, tunnelStateLabel,
+                shareSpacer, copyJoinTextButton);
         shareRow.getStyleClass().add("server-row");
         final VBox serverCard = createCard(
-                "SERVER", controlRow, statusRow, shareRow, instanceChangeControl.getRootNode());
+                "SERVER", createSwitchBackRow(), controlRow, statusRow, shareRow, instanceChangeControl.getRootNode());
 
         final VBox memoryCard = createCard("SERVER RAM", memoryControl.getRootNode());
 
@@ -237,6 +284,17 @@ public final class ServerScreen extends Screen {
         final VBox rootBox = new VBox(headerRow, serverCard, memoryCard, logCard);
         rootBox.getStyleClass().addAll("screen-root", "server-root");
         return rootBox;
+    }
+
+    private HBox createSwitchBackRow() {
+        switchBackLabel.getStyleClass().add("instance-change");
+        switchBackLabel.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(switchBackLabel, Priority.ALWAYS);
+        switchBackButton.setMinWidth(Region.USE_PREF_SIZE);
+        switchBackRow.getStyleClass().add("server-row");
+        switchBackRow.managedProperty().bind(switchBackRow.visibleProperty());
+        switchBackRow.setVisible(false);
+        return switchBackRow;
     }
 
     private static VBox createCard(final String headingText, final Node... cardContent) {
@@ -265,10 +323,138 @@ public final class ServerScreen extends Screen {
         // Coming back (e.g. from Settings) re-syncs the whitelist if the server is running.
         whitelistAppliedForThisRun = false;
         lastSeenState = ServerRuntimeState.STOPPED;
-        refreshShareAddress();
+        refreshActiveServer();
         refreshBootStartState();
-        instanceChangeControl.refresh();
         refreshRuntime();
+    }
+
+    /** Shows everything that depends on which server is the active one. */
+    private void refreshActiveServer() {
+        refreshShareAddress();
+        instanceChangeControl.refresh();
+        backgroundTaskRunner.runInBackground(profileStore::listProfiles, listResult -> {
+            if (listResult.isFailure()) {
+                errorReporter.reportError(listResult.getError());
+                return;
+            }
+            showServerNames(listResult.getValue());
+        });
+    }
+
+    private void showServerNames(final List<ProfileEntry> entries) {
+        switchMenu.getItems().clear();
+        for (final ProfileEntry entry : entries) {
+            final String serverName = entry.profileResult().isSuccess()
+                    ? entry.profileResult().getValue().name() : entry.id();
+            if (entry.isActive()) {
+                titleLabel.setText(serverName);
+            } else if (entry.profileResult().isSuccess()) {
+                // A server that can't be read is shown, with the reason, under All servers.
+                final MenuItem serverItem = new MenuItem(serverName);
+                serverItem.setMnemonicParsing(false);
+                serverItem.setOnAction(ignoredEvent -> askToSwitch(entry.id()));
+                switchMenu.getItems().add(serverItem);
+            }
+        }
+        if (!switchMenu.getItems().isEmpty()) {
+            switchMenu.getItems().add(new SeparatorMenuItem());
+        }
+        final MenuItem addItem = new MenuItem("Add a server\u2026");
+        addItem.setOnAction(ignoredEvent -> navigation.addServer().run());
+        final MenuItem allItem = new MenuItem("All servers\u2026");
+        allItem.setOnAction(ignoredEvent -> navigation.openServers().run());
+        switchMenu.getItems().addAll(addItem, allItem);
+    }
+
+    /**
+     * Makes another server the active one (#42). When one runs, asks first, stops it, which
+     * saves its world, and starts the other. Nothing changes when the stop fails.
+     *
+     * @param wantedId the server to switch to, by folder name
+     */
+    public void askToSwitch(final String wantedId) {
+        if (isBusy()) {
+            return;
+        }
+        // The RAM a moment ago was chosen for the server that is still the active one.
+        final Optional<Integer> pendingMemoryChoice = memoryControl.takePendingChoice();
+        setBusy("switching");
+        backgroundTaskRunner.runInBackground(() -> runSafely(() -> savePendingMemory(pendingMemoryChoice)
+                .flatMap(ignoredSave -> swapService().prepareSwap(wantedId))), questionResult -> {
+                    if (questionResult.isFailure()) {
+                        setBusy("");
+                        errorReporter.reportError(questionResult.getError());
+                    } else if (questionResult.getValue().isRunning() && !confirmSwap(questionResult.getValue())) {
+                        setBusy("");
+                    } else {
+                        swapServers(questionResult.getValue());
+                    }
+                });
+    }
+
+    private boolean confirmSwap(final SwapQuestion question) {
+        final Alert swapDialog = new Alert(Alert.AlertType.CONFIRMATION);
+        swapDialog.initOwner(titleLabel.getScene().getWindow());
+        swapDialog.setTitle("Switch server");
+        swapDialog.setHeaderText("Stop " + question.currentName() + " and start " + question.wantedName() + "?");
+        swapDialog.setContentText((question.playersLine().isBlank() ? "" : question.playersLine() + "\n\n")
+                + "The world is saved first. Friends keep the same address, and need the other server's pack.");
+        final ButtonType swapButtonType = new ButtonType("Stop and switch", ButtonBar.ButtonData.OK_DONE);
+        swapDialog.getButtonTypes().setAll(swapButtonType, ButtonType.CANCEL);
+        return swapDialog.showAndWait().filter(answer -> answer == swapButtonType).isPresent();
+    }
+
+    private void swapServers(final SwapQuestion question) {
+        setBusy(question.isRunning() ? "stopping " + question.currentName() : "switching");
+        backgroundTaskRunner.runInBackground(() -> runSafely(() -> {
+            final OperationResult<ServerProfile> previousResult = profileStore.loadActiveProfile();
+            return swapService().swapTo(question.wantedId()).map(ignoredServer -> previousResult);
+        }), swapResult -> {
+            setBusy("");
+            refreshActiveServer();
+            memoryControl.refresh();
+            if (swapResult.isFailure()) {
+                errorReporter.reportError(swapResult.getError());
+                return;
+            }
+            appendToLog("[ServerCraft] Switched to " + question.wantedName() + ".");
+            // The other server has its own players, whether or not this screen saw a stop in between.
+            whitelistAppliedForThisRun = false;
+            lastSeenState = ServerRuntimeState.STOPPED;
+            stoppedServer = question.isRunning() && swapResult.getValue().isSuccess()
+                    ? Optional.of(swapResult.getValue().getValue())
+                    : Optional.empty();
+            showSwitchBack(question.wantedName());
+            if (question.isRunning()) {
+                startServer();
+            }
+        });
+    }
+
+    /** Until the new server runs, the one that ran before is one click away. */
+    private void showSwitchBack(final String currentName) {
+        switchBackRow.setVisible(stoppedServer.isPresent());
+        stoppedServer.ifPresent(server -> {
+            switchBackLabel.setText(server.name() + " is stopped and saved. " + currentName
+                    + " isn't running yet; its first start can take several minutes.");
+            switchBackButton.setText("Switch back");
+            switchBackButton.setOnAction(ignoredEvent -> askToSwitch(server.id()));
+        });
+    }
+
+    private OperationResult<Void> savePendingMemory(final Optional<Integer> pendingMemoryChoice) {
+        return pendingMemoryChoice.isPresent()
+                ? new ServerMemoryService(profileStore, memoryService, System.getenv())
+                        .saveMemoryChoice(pendingMemoryChoice)
+                : OperationResult.success(null);
+    }
+
+    private ServerSwapService swapService() {
+        final ContainerCommandService commandService = containerCommands();
+        return new ServerSwapService(profileStore, profilePackService,
+                new ProfileSwitchService(profileStore, commandService::isContainerRunning,
+                        new ComposeWriterService(isLinux()), memoryService, profilePackService, System.getenv()),
+                commandService);
     }
 
     /**
@@ -356,12 +542,25 @@ public final class ServerScreen extends Screen {
     }
 
     private void copyShareAddress() {
+        copyText(shareAddressLabel.getText(), copyAddressButton, COPY_ADDRESS_TEXT);
+    }
+
+    private void copyJoinText() {
+        final JoinTextService joinTextService = new JoinTextService(new ModClassificationService(Optional.of(
+                appPaths.getConfigDirectory().resolve(ModClassificationService.OWNER_SIDES_FILE_NAME))));
+        runCommand(() -> profileStore.loadActiveProfile()
+                        .flatMap(profilePackService::ensurePack)
+                        .flatMap(joinTextService::createJoinText),
+                joinText -> copyText(joinText, copyJoinTextButton, COPY_JOIN_TEXT));
+    }
+
+    private static void copyText(final String text, final Button pressedButton, final String usualLabel) {
         final ClipboardContent clipboardContent = new ClipboardContent();
-        clipboardContent.putString(shareAddressLabel.getText());
+        clipboardContent.putString(text);
         Clipboard.getSystemClipboard().setContent(clipboardContent);
-        copyAddressButton.setText("Copied \u2713");
+        pressedButton.setText("Copied \u2713");
         final PauseTransition resetDelay = new PauseTransition(Duration.seconds(2));
-        resetDelay.setOnFinished(ignoredEvent -> copyAddressButton.setText("Copy"));
+        resetDelay.setOnFinished(ignoredEvent -> pressedButton.setText(usualLabel));
         resetDelay.play();
     }
 
@@ -451,19 +650,26 @@ public final class ServerScreen extends Screen {
     }
 
     private void showStatus(final ServerStatusDetail status) {
-        statusLabel.setText(switch (status.state()) {
-            case RUNNING -> "running";
-            case STARTING -> "starting up";
-            case STOPPED -> isStartInProgress ? GETTING_READY_TEXT
-                    : status.isConfigured() ? "stopped" : "not set up yet";
-            case UNAVAILABLE -> ENGINE_NOT_RUNNING_STATUS;
-        });
-        setStatusTone(switch (status.state()) {
-            case RUNNING -> STATUS_RUNNING_STYLE;
-            case STARTING -> STATUS_STARTING_STYLE;
-            case STOPPED -> isStartInProgress ? STATUS_STARTING_STYLE : STATUS_STOPPED_STYLE;
-            case UNAVAILABLE -> STATUS_PROBLEM_STYLE;
-        });
+        if (isBusy()) {
+            showBusyStatus();
+        } else {
+            statusLabel.setText(switch (status.state()) {
+                case RUNNING -> "running";
+                case STARTING -> "starting up";
+                case STOPPED -> status.isConfigured() ? "stopped" : "not set up yet";
+                case UNAVAILABLE -> ENGINE_NOT_RUNNING_STATUS;
+            });
+            setStatusTone(switch (status.state()) {
+                case RUNNING -> STATUS_RUNNING_STYLE;
+                case STARTING -> STATUS_STARTING_STYLE;
+                case STOPPED -> STATUS_STOPPED_STYLE;
+                case UNAVAILABLE -> STATUS_PROBLEM_STYLE;
+            });
+            if (status.state() == ServerRuntimeState.RUNNING) {
+                stoppedServer = Optional.empty();
+                switchBackRow.setVisible(false);
+            }
+        }
         playersLabel.setText(status.playersLine().isBlank() ? "-" : status.playersLine());
         memoryLabel.setText(status.memoryUsage().isBlank() ? "-" : status.memoryUsage());
         if (status.state() == ServerRuntimeState.RUNNING
@@ -483,11 +689,11 @@ public final class ServerScreen extends Screen {
             // The suggestion follows free RAM, so keep it current while stopped.
             memoryControl.refresh();
         }
-        startButton.setDisable(isStartInProgress || serverIsActive || composeCommand.isEmpty());
-        stopButton.setDisable(!status.isConfigured()
+        startButton.setDisable(isBusy() || serverIsActive || composeCommand.isEmpty());
+        stopButton.setDisable(isBusy() || !status.isConfigured()
                 || status.state() == ServerRuntimeState.STOPPED
                 || status.state() == ServerRuntimeState.UNAVAILABLE);
-        restartButton.setDisable(isStartInProgress || serverIsActive || composeCommand.isEmpty()
+        restartButton.setDisable(isBusy() || serverIsActive || composeCommand.isEmpty()
                 || status.state() == ServerRuntimeState.UNAVAILABLE);
     }
 
@@ -509,32 +715,43 @@ public final class ServerScreen extends Screen {
 
     /**
      * Getting ready can take minutes (download, unpack) while the server still counts as
-     * stopped. A second Start in that time would write the same files at once.
+     * stopped, and so can a switch. A second one in that time would write the same files at
+     * once.
+     *
+     * @param text what is happening, for the status; blank when it is done
      */
-    private void setStartInProgress(final boolean isInProgress) {
-        isStartInProgress = isInProgress;
-        if (isInProgress) {
+    private void setBusy(final String text) {
+        busyText = text;
+        switchMenu.setDisable(isBusy());
+        settingsButton.setDisable(isBusy());
+        switchBackButton.setDisable(isBusy());
+        if (isBusy()) {
             startButton.setDisable(true);
+            stopButton.setDisable(true);
             restartButton.setDisable(true);
-            statusLabel.setText(GETTING_READY_TEXT);
-            setStatusTone(STATUS_STARTING_STYLE);
+            showBusyStatus();
         } else {
             refreshStatus();
         }
     }
 
-    private void startServer(final ActionEvent ignoredEvent) {
-        setStartInProgress(true);
+    private boolean isBusy() {
+        return !busyText.isEmpty();
+    }
+
+    private void showBusyStatus() {
+        statusLabel.setText(busyText);
+        setStatusTone(STATUS_STARTING_STYLE);
+    }
+
+    private void startServer() {
+        setBusy(GETTING_READY_TEXT);
         instanceChangeControl.refresh();
         final Optional<Integer> pendingMemoryChoice = memoryControl.takePendingChoice();
-        final ServerMemoryService memoryChoiceService =
-                new ServerMemoryService(profileStore, memoryService, System.getenv());
         backgroundTaskRunner.runInBackground(() -> {
-            if (pendingMemoryChoice.isPresent()) {
-                final OperationResult<Void> saveResult = memoryChoiceService.saveMemoryChoice(pendingMemoryChoice);
-                if (saveResult.isFailure()) {
-                    return OperationResult.failure(saveResult.getError());
-                }
+            final OperationResult<Void> saveResult = savePendingMemory(pendingMemoryChoice);
+            if (saveResult.isFailure()) {
+                return OperationResult.failure(saveResult.getError());
             }
             // Read once here and carried through, so the check, the files and the start are all
             // the same server's.
@@ -550,18 +767,18 @@ public final class ServerScreen extends Screen {
                     .map(preflightReport -> new StartCheck(activeProfile, preflightReport));
         }, startCheckResult -> {
             if (startCheckResult.isFailure()) {
-                setStartInProgress(false);
+                setBusy("");
                 errorReporter.reportError(startCheckResult.getError());
                 return;
             }
             final PreflightReport preflightReport = startCheckResult.getValue().preflightReport();
             if (!preflightReport.isStartable()) {
-                setStartInProgress(false);
+                setBusy("");
                 errorReporter.reportError(preflightBlockedError(preflightReport));
                 return;
             }
             if (!preflightReport.getWarnings().isEmpty() && !confirmWarnings(preflightReport)) {
-                setStartInProgress(false);
+                setBusy("");
                 return;
             }
             proceedToStart(startCheckResult.getValue().profile());
@@ -651,7 +868,7 @@ public final class ServerScreen extends Screen {
                 settings.tunnelAddresses().gameAddress().ifPresent(gameAddress -> appendToLog(
                         "[ServerCraft] Friends join at " + gameAddress + "."));
             }
-            setStartInProgress(false);
+            setBusy("");
             startLogTailer();
         });
     }

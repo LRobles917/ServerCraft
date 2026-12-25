@@ -9,7 +9,9 @@ import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.screens.server.ServerScreen;
+import io.github.lrobles917.servercraft.screens.servers.ServersScreen;
 import io.github.lrobles917.servercraft.screens.setup.SetupScreen;
+import io.github.lrobles917.servercraft.screens.setup.SetupTarget;
 import io.github.lrobles917.servercraft.theme.ThemePreferenceService;
 import io.github.lrobles917.servercraft.ui.ScreenNavigator;
 import io.github.lrobles917.servercraft.ui.ThemeSwitcher;
@@ -26,7 +28,8 @@ import javafx.stage.Stage;
  * first, so anything unexpected becomes a dialog plus a log entry, never a dead window.
  *
  * <p>On first run (nothing set up yet) the window opens on the setup screen; after
- * setup it opens on the server screen, whose Settings button returns to setup.
+ * setup it opens on the server screen, which leads to the settings and to the servers
+ * screen (#42).
  */
 public final class ServerCraftApplication extends Application {
 
@@ -34,6 +37,7 @@ public final class ServerCraftApplication extends Application {
     /** The window's preferred size: tall enough for the whole setup form. */
     private static final double WINDOW_WIDTH = 980;
     private static final double WINDOW_HEIGHT = 1000;
+    private static final double DIALOG_WIDTH = 560;
     /** Room left around the window when the screen is smaller than the preferred size. */
     private static final double SCREEN_MARGIN = 24;
     private static final String STYLESHEET_RESOURCE = "servercraft.css";
@@ -41,13 +45,17 @@ public final class ServerCraftApplication extends Application {
     private static final String ICON_RESOURCE = "servercraft.png";
 
     private BackgroundTaskRunner backgroundTaskRunner;
+    private AppPathsService appPaths;
+    private ErrorReporter errorReporter;
+    private ProfileStoreService profileStore;
+    private ScreenNavigator screenNavigator;
     private ServerScreen serverScreen;
     private ThemeSwitcher themeSwitcher;
 
     @Override
     public void start(final Stage primaryStage) {
-        final AppPathsService appPaths = AppPathsService.forCurrentSystem();
-        final ErrorReporter errorReporter = new ErrorReporter(
+        appPaths = AppPathsService.forCurrentSystem();
+        errorReporter = new ErrorReporter(
                 new ErrorLogWriter(appPaths.getLogFile()), Platform::runLater);
         errorReporter.installAsDefaultUncaughtExceptionHandler();
         errorReporter.setOwnerWindow(primaryStage);
@@ -58,6 +66,7 @@ public final class ServerCraftApplication extends Application {
             errorReporter.reportError(directoriesResult.getError());
         }
 
+        profileStore = new ProfileStoreService(appPaths);
         backgroundTaskRunner = new BackgroundTaskRunner(Platform::runLater);
         final String stylesheet = getClass().getResource(STYLESHEET_RESOURCE).toExternalForm();
         themeSwitcher = new ThemeSwitcher(
@@ -67,18 +76,16 @@ public final class ServerCraftApplication extends Application {
                 backgroundTaskRunner,
                 errorReporter);
         themeSwitcher.applyToAllWindows();
-        final ScreenNavigator screenNavigator = new ScreenNavigator(errorReporter);
-        final boolean firstRun = !new ProfileStoreService(appPaths).isConfigured();
-        final ServerScreen createdServerScreen = new ServerScreen(
+        screenNavigator = new ScreenNavigator(errorReporter);
+        serverScreen = new ServerScreen(
                 appPaths, backgroundTaskRunner, errorReporter, themeSwitcher,
-                () -> screenNavigator.showScreen(setupScreen(appPaths, screenNavigator, errorReporter)));
-        this.serverScreen = createdServerScreen;
-        final SetupScreen createdSetupScreen =
-                setupScreen(appPaths, screenNavigator, errorReporter);
-        if (firstRun) {
-            screenNavigator.showScreen(createdSetupScreen);
+                new ServerScreen.ServerNavigation(
+                        this::showActiveServerSettings, this::showServersScreen,
+                        () -> showSetup(SetupTarget.newServer(), this::showServersScreen)));
+        if (profileStore.isConfigured()) {
+            showServerScreen();
         } else {
-            screenNavigator.showScreen(createdServerScreen);
+            showSetup(SetupTarget.firstServer(), this::showServerScreen);
         }
 
         final Rectangle2D usableScreenArea = javafx.stage.Screen.getPrimary().getVisualBounds();
@@ -110,17 +117,46 @@ public final class ServerCraftApplication extends Application {
         stage.setY(usableScreenArea.getMinY() + (usableScreenArea.getHeight() - stage.getHeight()) / 2);
     }
 
-    private SetupScreen setupScreen(
-            final AppPathsService appPaths,
-            final ScreenNavigator screenNavigator,
-            final ErrorReporter errorReporter) {
-        return new SetupScreen(appPaths, backgroundTaskRunner, errorReporter, themeSwitcher, saveSummary -> {
-            final Alert savedDialog = new Alert(Alert.AlertType.INFORMATION);
-            savedDialog.setTitle("Setup saved");
-            savedDialog.setHeaderText(saveSummary);
-            savedDialog.showAndWait();
-            screenNavigator.showScreen(serverScreen);
-        }, webAddress -> getHostServices().showDocument(webAddress));
+    private void showServerScreen() {
+        screenNavigator.showScreen(serverScreen);
+    }
+
+    private void showServersScreen() {
+        screenNavigator.showScreen(new ServersScreen(
+                appPaths, backgroundTaskRunner, errorReporter, themeSwitcher,
+                new ServersScreen.ServersNavigation(
+                        this::showServerScreen,
+                        () -> showSetup(SetupTarget.newServer(), this::showServersScreen),
+                        serverId -> showSetup(SetupTarget.existingServer(serverId), this::showServersScreen),
+                        serverId -> {
+                            showServerScreen();
+                            serverScreen.askToSwitch(serverId);
+                        })));
+    }
+
+    private void showActiveServerSettings() {
+        backgroundTaskRunner.runInBackground(profileStore::readActiveProfileId, idResult -> {
+            if (idResult.isFailure()) {
+                errorReporter.reportError(idResult.getError());
+                return;
+            }
+            showSetup(SetupTarget.existingServer(idResult.getValue()), this::showServerScreen);
+        });
+    }
+
+    private void showSetup(final SetupTarget target, final Runnable goBack) {
+        screenNavigator.showScreen(new SetupScreen(
+                appPaths, backgroundTaskRunner, errorReporter, themeSwitcher, target,
+                saveSummary -> {
+                    final Alert savedDialog = new Alert(Alert.AlertType.INFORMATION);
+                    savedDialog.setTitle("Setup saved");
+                    savedDialog.setHeaderText(saveSummary);
+                    savedDialog.getDialogPane().setPrefWidth(DIALOG_WIDTH);
+                    savedDialog.showAndWait();
+                    goBack.run();
+                },
+                goBack,
+                webAddress -> getHostServices().showDocument(webAddress)));
     }
 
     @Override
