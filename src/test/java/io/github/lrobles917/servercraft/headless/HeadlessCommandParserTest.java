@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalInt;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
@@ -24,7 +25,7 @@ class HeadlessCommandParserTest {
                     parser.parse(List.of(command.getCommandLineName()));
 
             assertTrue(result.isSuccess(), command.getCommandLineName() + " should parse");
-            assertEquals(new HeadlessInvocation(command, OptionalInt.empty()), result.getValue());
+            assertEquals(new HeadlessInvocation(command, OptionalInt.empty(), Optional.empty()), result.getValue());
         }
     }
 
@@ -34,7 +35,7 @@ class HeadlessCommandParserTest {
 
         assertTrue(result.isFailure());
         assertTrue(result.getError().getSuggestedAction()
-                .contains("servercraft --headless <up|down|status|logs|backup>"));
+                .contains("servercraft --headless <up|down|status|logs|backup|profiles>"));
     }
 
     @Test
@@ -58,10 +59,23 @@ class HeadlessCommandParserTest {
     void upTakesAMemoryAmountInEitherForm() {
         final HeadlessCommandParser parser = new HeadlessCommandParser();
 
-        assertEquals(new HeadlessInvocation(HeadlessCommand.UP, OptionalInt.of(10)),
+        assertEquals(new HeadlessInvocation(HeadlessCommand.UP, OptionalInt.of(10), Optional.empty()),
                 parser.parse(List.of("up", "--memory", "10G")).getValue());
-        assertEquals(new HeadlessInvocation(HeadlessCommand.UP, OptionalInt.of(9)),
+        assertEquals(new HeadlessInvocation(HeadlessCommand.UP, OptionalInt.of(9), Optional.empty()),
                 parser.parse(List.of("--memory=9g", "up")).getValue());
+    }
+
+    @Test
+    void upTakesAServerNameInEitherForm() {
+        final HeadlessCommandParser parser = new HeadlessCommandParser();
+
+        assertEquals(new HeadlessInvocation(HeadlessCommand.UP, OptionalInt.of(10), Optional.of("Second world")),
+                parser.parse(List.of("up", "--profile", "Second world", "--memory", "10G")).getValue());
+        assertEquals(new HeadlessInvocation(HeadlessCommand.UP, OptionalInt.empty(), Optional.of("second")),
+                parser.parse(List.of("--profile=second", "up")).getValue());
+        assertTrue(parser.parse(List.of("up", "--profile")).isFailure());
+        assertTrue(parser.parse(List.of("down", "--profile", "second")).getError().getErrorMessage()
+                .contains("only applies to up"));
     }
 
     @Test

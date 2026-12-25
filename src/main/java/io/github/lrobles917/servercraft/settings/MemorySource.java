@@ -18,7 +18,7 @@ public enum MemorySource {
     ENVIRONMENT,
 
     /**
-     * An amount the owner chose, saved in {@code server.json}.
+     * An amount the owner chose, saved in the server's settings.
      */
     SETTINGS,
 

@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * {@link SetupService}: saving writes server.json, .env once, and the generated
+ * {@link SetupService}: saving writes the server's settings, .env once, and the generated
  * compose.yaml; an unknown added mod blocks the save with the owner asked, not a
  * guess.
  */
@@ -60,7 +60,9 @@ class SetupServiceTest {
         assertTrue(saveResult.isSuccess(), () -> saveResult.isFailure()
                 ? saveResult.getError().toString() : "unexpected failure");
         assertTrue(saveResult.getValue().startsWith("Saved: Vault Hunters"));
-        assertTrue(Files.isRegularFile(configDirectory.resolve("servercraft/server.json")));
+        assertTrue(Files.isRegularFile(configDirectory.resolve("servercraft/host.json")));
+        assertTrue(Files.isRegularFile(configDirectory.resolve(
+                "servercraft/profiles/vault-hunters-third-edition-remastered/profile.json")));
         assertTrue(Files.isRegularFile(dataDirectory.resolve("servercraft/.env")));
         assertTrue(Files.isRegularFile(dataDirectory.resolve("servercraft/compose.yaml")));
         final String envContent = read(dataDirectory.resolve("servercraft/.env"));
@@ -119,7 +121,7 @@ class SetupServiceTest {
         assertTrue(saveResult.isFailure());
         assertEquals("Mods need classifying", saveResult.getError().getErrorTitle());
         assertTrue(saveResult.getError().getErrorMessage().contains("Mystery Mod"));
-        assertFalse(Files.exists(configDirectory.resolve("servercraft/server.json")),
+        assertFalse(Files.exists(configDirectory.resolve("servercraft/host.json")),
                 "a refused save changes nothing");
     }
 

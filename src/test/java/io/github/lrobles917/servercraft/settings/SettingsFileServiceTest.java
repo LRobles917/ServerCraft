@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Optional;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
+import io.github.lrobles917.servercraft.json.JsonFileService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -18,6 +19,11 @@ import org.junit.jupiter.api.io.TempDir;
  * errors for corrupt or invalid files, and deterministic output.
  */
 class SettingsFileServiceTest {
+
+    private static OperationResult<Void> writeSettings(final Path settingsFile, final ServerSettings settings) {
+        return new SettingsFileService().createJsonObject(settings)
+                .flatMap(settingValues -> new JsonFileService().writeObject(settingsFile, settingValues));
+    }
 
     @Test
     void aMissingFileYieldsTheDefaults(@TempDir final Path configDirectory) {
@@ -50,7 +56,7 @@ class SettingsFileServiceTest {
                 8);
         final SettingsFileService fileService = new SettingsFileService();
 
-        assertTrue(fileService.writeSettings(settingsFile, settings).isSuccess());
+        assertTrue(writeSettings(settingsFile, settings).isSuccess());
         assertEquals(settings, fileService.readSettings(settingsFile).getValue());
     }
 
@@ -65,7 +71,7 @@ class SettingsFileServiceTest {
                     Optional.empty(), Optional.empty(), worldType, 25565, 24454, "Our server",
                     List.of(), List.of(), "normal", 10);
 
-            assertTrue(fileService.writeSettings(settingsFile, settings).isSuccess());
+            assertTrue(writeSettings(settingsFile, settings).isSuccess());
             assertEquals(settings, fileService.readSettings(settingsFile).getValue());
         }
     }
@@ -82,8 +88,7 @@ class SettingsFileServiceTest {
         final Path settingsFile = configDirectory.resolve("server.json");
         final SettingsFileService fileService = new SettingsFileService();
 
-        assertTrue(fileService
-                .writeSettings(settingsFile, ServerSettings.defaultSettings()).isSuccess());
+        assertTrue(writeSettings(settingsFile, ServerSettings.defaultSettings()).isSuccess());
         assertEquals("""
                 {
                   "instanceDirectory": null,
@@ -111,7 +116,7 @@ class SettingsFileServiceTest {
                 new TunnelAddresses(Optional.of("edu-cgi.tun.ply.gg"), Optional.of("edu-imported.tun.ply.gg:49253")));
         final SettingsFileService fileService = new SettingsFileService();
 
-        assertTrue(fileService.writeSettings(settingsFile, settings).isSuccess());
+        assertTrue(writeSettings(settingsFile, settings).isSuccess());
         assertEquals(settings, fileService.readSettings(settingsFile).getValue());
     }
 
@@ -151,7 +156,7 @@ class SettingsFileServiceTest {
                     badGameAddress.whitelistedPlayers(), badGameAddress.operators(), badGameAddress.difficulty(),
                     badGameAddress.viewDistance(), badAddresses);
             final OperationResult<Void> writeResult =
-                    fileService.writeSettings(configDirectory.resolve("server.json"), settings);
+                    writeSettings(configDirectory.resolve("server.json"), settings);
             assertTrue(writeResult.isFailure(), badAddresses.toString());
             assertEquals("Settings are not valid", writeResult.getError().getErrorTitle());
         }
@@ -206,7 +211,7 @@ class SettingsFileServiceTest {
                 25565, 25565, "same port twice", List.of(), List.of(), "normal", 10);
 
         final OperationResult<Void> writeResult =
-                new SettingsFileService().writeSettings(settingsFile, invalidSettings);
+                writeSettings(settingsFile, invalidSettings);
 
         assertTrue(writeResult.isFailure());
         assertTrue(writeResult.getError().getErrorMessage().contains("must differ"));
@@ -218,8 +223,7 @@ class SettingsFileServiceTest {
                 Optional.empty(), Optional.empty(), WorldType.SKY_VAULTS,
                 25565, 24454, "names", List.of("ItBeRiver", "two words"), List.of(), "normal", 10);
 
-        final OperationResult<Void> writeResult = new SettingsFileService()
-                .writeSettings(configDirectory.resolve("server.json"), settingsWithBadName);
+        final OperationResult<Void> writeResult = writeSettings(configDirectory.resolve("server.json"), settingsWithBadName);
 
         assertTrue(writeResult.isFailure());
         assertTrue(writeResult.getError().getErrorMessage().contains("\"two words\" is not a Minecraft name"));

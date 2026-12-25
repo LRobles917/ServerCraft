@@ -19,6 +19,9 @@ import io.github.lrobles917.servercraft.pack.PackDefinition;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.profile.ProfileEntry;
+import io.github.lrobles917.servercraft.profile.ProfileStoreService;
+import io.github.lrobles917.servercraft.profile.ServerProfile;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
 import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
 import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
@@ -30,6 +33,7 @@ import io.github.lrobles917.servercraft.server.PlayerListSyncService;
 import io.github.lrobles917.servercraft.server.PreflightIssue;
 import io.github.lrobles917.servercraft.server.PreflightReport;
 import io.github.lrobles917.servercraft.server.PreflightService;
+import io.github.lrobles917.servercraft.server.ProfileSwitchService;
 import io.github.lrobles917.servercraft.server.ServerFilesUnpackOutcome;
 import io.github.lrobles917.servercraft.server.ServerFilesUnpackService;
 import io.github.lrobles917.servercraft.server.ServerLogTailer;
@@ -40,11 +44,12 @@ import io.github.lrobles917.servercraft.server.VoiceChatAddressService;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
-import io.github.lrobles917.servercraft.settings.SettingsFileService;
 
 /**
  * The headless entry point: drives the same Services as the window, without JavaFX, for
- * {@code servercraft --headless up|down|status|logs|backup}. {@code up} runs the same
+ * {@code servercraft --headless up|down|status|logs|backup|profiles}. All of them act on
+ * the active server (#39); {@code up --profile <name>} makes another one active first, and
+ * {@code profiles} lists them. {@code up} runs the same
  * preflight as the window (printing every warning), makes sure the server-files zip is
  * cached and verified, starts the container detached, then waits for the console and
  * brings the server's whitelist and operators in line with the settings, as the window
@@ -93,23 +98,43 @@ public final class HeadlessMain {
             printError(output, parseResult.getError());
             return 2;
         }
-        final HostPaths hostPaths = new HostPaths(appPaths.getDataDirectory(), appPaths.getCacheDirectory());
+        final ProfileStoreService profileStore = new ProfileStoreService(appPaths);
+        final Path composeFile = appPaths.getDataDirectory().resolve("compose.yaml");
         final HeadlessInvocation invocation = parseResult.getValue();
         return switch (invocation.command()) {
-            case STATUS -> runStatus(appPaths, hostPaths, commandRunner, output);
-            case UP -> runUp(appPaths, hostPaths, commandRunner, invocation.memoryFlagGigabytes(), output);
-            case DOWN -> runDown(hostPaths, commandRunner, output);
-            case LOGS -> runLogs(hostPaths, commandRunner, output);
+            case STATUS -> runStatus(profileStore, composeFile, commandRunner, output);
+            case UP -> runUp(appPaths, profileStore, composeFile, commandRunner, invocation, output);
+            case DOWN -> runDown(composeFile, commandRunner, output);
+            case LOGS -> runLogs(composeFile, commandRunner, output);
             case BACKUP -> {
                 output.println("backup: not available yet - it arrives with #6.");
                 yield 0;
             }
+            case PROFILES -> runProfiles(profileStore, output);
         };
     }
 
+    private static int runProfiles(final ProfileStoreService profileStore, final PrintStream output) {
+        final OperationResult<List<ProfileEntry>> entriesResult = profileStore.listProfiles();
+        if (entriesResult.isFailure()) {
+            printError(output, entriesResult.getError());
+            return 1;
+        }
+        if (entriesResult.getValue().isEmpty()) {
+            output.println("no saved servers yet: run setup first.");
+        }
+        for (final ProfileEntry entry : entriesResult.getValue()) {
+            final OperationResult<ServerProfile> profileResult = entry.profileResult();
+            output.println((entry.isActive() ? "* " : "  ") + (profileResult.isSuccess()
+                    ? profileResult.getValue().name()
+                    : entry.id() + " (can't be used: " + profileResult.getError().getErrorMessage() + ")"));
+        }
+        return 0;
+    }
+
     private static int runStatus(
-            final AppPathsService appPaths,
-            final HostPaths hostPaths,
+            final ProfileStoreService profileStore,
+            final Path composeFile,
             final CommandRunner commandRunner,
             final PrintStream output) {
         // Even without a running engine the status can answer "not configured", so the
@@ -119,15 +144,23 @@ public final class HeadlessMain {
         final ContainerCommandService containerCommands = new ContainerCommandService(
                 commandRunner,
                 detectionResult.isSuccess() ? detectionResult.getValue().composeCommand() : List.of(),
-                hostPaths.serverDataDirectory().resolve("compose.yaml"));
+                composeFile);
         final OperationResult<ServerStatusDetail> statusResult =
-                new ServerStatusService(appPaths, containerCommands).getServerStatus();
+                new ServerStatusService(profileStore, containerCommands).getServerStatus();
         if (statusResult.isFailure()) {
             printError(output, statusResult.getError());
             return 1;
         }
         final ServerStatusDetail status = statusResult.getValue();
         output.println("status: " + status.summary());
+        if (status.isConfigured()) {
+            final OperationResult<ServerProfile> profileResult = profileStore.loadActiveProfile();
+            if (profileResult.isSuccess()) {
+                output.println("server: " + profileResult.getValue().name());
+            } else {
+                printWarning(output, profileResult.getError());
+            }
+        }
         if (!status.playersLine().isBlank()) {
             output.println("players: " + status.playersLine());
         }
@@ -139,19 +172,39 @@ public final class HeadlessMain {
 
     private static int runUp(
             final AppPathsService appPaths,
-            final HostPaths hostPaths,
+            final ProfileStoreService profileStore,
+            final Path composeFile,
             final CommandRunner commandRunner,
-            final OptionalInt memoryFlagGigabytes,
+            final HeadlessInvocation invocation,
             final PrintStream output) {
-        final OperationResult<ServerSettings> settingsResult = new SettingsFileService()
-                .readSettings(appPaths.getConfigDirectory().resolve("server.json"));
-        if (settingsResult.isFailure()) {
-            printError(output, settingsResult.getError());
+        final OptionalInt memoryFlagGigabytes = invocation.memoryFlagGigabytes();
+        final PackResolutionService packResolutionService =
+                PackResolutionService.createForConfigDirectory(appPaths.getConfigDirectory());
+        if (invocation.profileName().isPresent()) {
+            final OperationResult<ServerProfile> switchResult = new ProfileSwitchService(
+                    profileStore,
+                    () -> containerCommands(composeFile, commandRunner)
+                            .flatMap(ContainerCommandService::isContainerRunning),
+                    new ComposeWriterService(isLinux()),
+                    MemoryAllocationService.createForThisComputer(commandRunner),
+                    packResolutionService,
+                    System.getenv())
+                    .switchToProfile(invocation.profileName().get());
+            if (switchResult.isFailure()) {
+                printError(output, switchResult.getError());
+                return 1;
+            }
+        }
+        final OperationResult<ServerProfile> profileResult = profileStore.loadActiveProfile();
+        if (profileResult.isFailure()) {
+            printError(output, profileResult.getError());
             return 1;
         }
-        final ServerSettings settings = settingsResult.getValue();
+        final ServerSettings settings = profileResult.getValue().settings();
+        final HostPaths hostPaths = profileStore.getHostPaths(profileResult.getValue());
+        output.println("server: " + profileResult.getValue().name());
         final OperationResult<ContainerCommandService> runningCheckCommands =
-                containerCommands(hostPaths, commandRunner);
+                containerCommands(composeFile, commandRunner);
         if (runningCheckCommands.isSuccess()) {
             final OperationResult<Boolean> runningResult = runningCheckCommands.getValue().isContainerRunning();
             if (runningResult.isSuccess() && runningResult.getValue()) {
@@ -160,8 +213,6 @@ public final class HeadlessMain {
                 return 0;
             }
         }
-        final PackResolutionService packResolutionService =
-                PackResolutionService.createForConfigDirectory(appPaths.getConfigDirectory());
         final OperationResult<PreflightReport> preflightResult = new PreflightService(
                 new ContainerRuntimeService(commandRunner),
                 new EnvFileService(),
@@ -186,7 +237,7 @@ public final class HeadlessMain {
             return 1;
         }
         final OperationResult<ContainerCommandService> commandsResult =
-                containerCommands(hostPaths, commandRunner);
+                containerCommands(composeFile, commandRunner);
         if (commandsResult.isFailure()) {
             printError(output, commandsResult.getError());
             return 1;
@@ -278,7 +329,7 @@ public final class HeadlessMain {
         }
         output.println("console answered after about " + readyResult.getValue().toSeconds() + " s.");
         final OperationResult<List<String>> syncResult = new PlayerListSyncService(
-                hostPaths.getServerWorldDirectory(), containerCommands::sendConsoleCommand)
+                hostPaths.serverWorldDirectory(), containerCommands::sendConsoleCommand)
                 .syncPlayerLists(settings.whitelistedPlayers(), settings.operators());
         if (syncResult.isFailure()) {
             printWarning(output, syncResult.getError());
@@ -292,9 +343,9 @@ public final class HeadlessMain {
     }
 
     private static int runDown(
-            final HostPaths hostPaths, final CommandRunner commandRunner, final PrintStream output) {
+            final Path composeFile, final CommandRunner commandRunner, final PrintStream output) {
         final OperationResult<ContainerCommandService> commandsResult =
-                containerCommands(hostPaths, commandRunner);
+                containerCommands(composeFile, commandRunner);
         if (commandsResult.isFailure()) {
             printError(output, commandsResult.getError());
             return 1;
@@ -309,9 +360,9 @@ public final class HeadlessMain {
     }
 
     private static int runLogs(
-            final HostPaths hostPaths, final CommandRunner commandRunner, final PrintStream output) {
+            final Path composeFile, final CommandRunner commandRunner, final PrintStream output) {
         final OperationResult<ContainerCommandService> commandsResult =
-                containerCommands(hostPaths, commandRunner);
+                containerCommands(composeFile, commandRunner);
         if (commandsResult.isFailure()) {
             printError(output, commandsResult.getError());
             return 1;
@@ -335,7 +386,7 @@ public final class HeadlessMain {
     }
 
     private static OperationResult<ContainerCommandService> containerCommands(
-            final HostPaths hostPaths, final CommandRunner commandRunner) {
+            final Path composeFile, final CommandRunner commandRunner) {
         final OperationResult<RuntimeDetection> detectionResult =
                 new ContainerRuntimeService(commandRunner).detectRuntime();
         if (detectionResult.isFailure()) {
@@ -359,7 +410,7 @@ public final class HeadlessMain {
         return OperationResult.success(new ContainerCommandService(
                 commandRunner,
                 detection.composeCommand(),
-                hostPaths.serverDataDirectory().resolve("compose.yaml")));
+                composeFile));
     }
 
     private static void printWarning(final PrintStream output, final UserFacingError warning) {

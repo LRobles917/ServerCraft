@@ -17,10 +17,10 @@ import java.util.Map;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.runtime.CommandOutput;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
-import io.github.lrobles917.servercraft.settings.SettingsFileService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -143,8 +143,8 @@ class HeadlessMainTest {
     @Test
     void upWhileTheServerRunsChangesNothing() {
         appPaths();
-        assertTrue(new SettingsFileService().writeSettings(
-                configDirectory.resolve("servercraft/server.json"), ServerSettings.defaultSettings()).isSuccess());
+        assertTrue(new ProfileStoreService(appPaths())
+                .saveActiveSettings(ServerSettings.defaultSettings()).isSuccess());
         answersByCommand.put("podman --version", new CommandOutput(0, "podman version 6.2.1"));
         answersByCommand.put("podman inspect --format {{.State.Running}} servercraft",
                 new CommandOutput(0, "true"));
@@ -158,6 +158,42 @@ class HeadlessMainTest {
         assertTrue(output.contains("already running"), output);
         assertTrue(Files.notExists(dataDirectory.resolve("servercraft/compose.yaml")),
                 "a running server's compose.yaml must not be rewritten");
+    }
+
+    @Test
+    void profilesListsTheSavedServersWithTheActiveOneMarked() {
+        final ProfileStoreService profileStore = new ProfileStoreService(appPaths());
+        final StringBuilder emptyOutput = new StringBuilder();
+        assertEquals(0, runCapturing("profiles", emptyOutput));
+        assertTrue(emptyOutput.toString().contains("no saved servers yet"));
+        assertTrue(profileStore.saveActiveSettings(ServerSettings.defaultSettings()).isSuccess());
+        assertTrue(profileStore.createProfile("Second world").isSuccess());
+        final StringBuilder output = new StringBuilder();
+
+        assertEquals(0, runCapturing("profiles", output));
+
+        assertEquals("  Second world\n* Vault Hunters Third Edition Remastered\n",
+                output.toString().replace(System.lineSeparator(), "\n"));
+    }
+
+    @Test
+    void upWithAnotherServerIsRefusedWhileOneRuns() {
+        final ProfileStoreService profileStore = new ProfileStoreService(appPaths());
+        assertTrue(profileStore.saveActiveSettings(ServerSettings.defaultSettings()).isSuccess());
+        final String firstId = profileStore.readActiveProfileId().getValue();
+        assertTrue(profileStore.createProfile("Second world").isSuccess());
+        answersByCommand.put("podman --version", new CommandOutput(0, "podman version 6.2.1"));
+        answersByCommand.put("podman inspect --format {{.State.Running}} servercraft",
+                new CommandOutput(0, "true"));
+        final ByteArrayOutputStream outputBytes = new ByteArrayOutputStream();
+
+        final int exitCode = HeadlessMain.run(List.of("up", "--profile", "Second world"), appPaths(),
+                new PrintStream(outputBytes, true, StandardCharsets.UTF_8), runner());
+
+        final String output = outputBytes.toString(StandardCharsets.UTF_8);
+        assertEquals(1, exitCode, output);
+        assertTrue(output.contains("Only one server runs at a time"), output);
+        assertEquals(firstId, profileStore.readActiveProfileId().getValue());
     }
 
     @Test

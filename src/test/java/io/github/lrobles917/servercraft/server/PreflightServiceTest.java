@@ -55,7 +55,7 @@ class PreflightServiceTest {
     }
 
     private static HostPaths hostPaths(final Path dataDirectory, final Path cacheDirectory) {
-        return new HostPaths(dataDirectory, cacheDirectory);
+        return new HostPaths(dataDirectory, cacheDirectory, dataDirectory.resolve("data"));
     }
 
     private static ServerSettings settingsWithPorts(final int gamePort, final int voicePort) {

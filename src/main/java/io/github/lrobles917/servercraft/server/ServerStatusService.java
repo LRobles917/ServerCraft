@@ -1,12 +1,10 @@
 package io.github.lrobles917.servercraft.server;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Objects;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
-import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 
 /**
  * One status answer: is the server set up, and is it stopped, starting or running? The
@@ -15,19 +13,16 @@ import io.github.lrobles917.servercraft.paths.AppPathsService;
  */
 public final class ServerStatusService implements Service {
 
-    static final String SETTINGS_FILE_NAME = "server.json";
-
-    private final Path settingsFile;
+    private final ProfileStoreService profileStore;
     private final ContainerCommandService containerCommands;
 
     /**
-     * @param appPaths          the per-OS paths, whose config directory holds server.json
+     * @param profileStore      the saved servers, which know whether setup has been done
      * @param containerCommands the container calls, through the detected runtime
      */
     public ServerStatusService(
-            final AppPathsService appPaths, final ContainerCommandService containerCommands) {
-        Objects.requireNonNull(appPaths, "appPaths");
-        this.settingsFile = appPaths.getConfigDirectory().resolve(SETTINGS_FILE_NAME);
+            final ProfileStoreService profileStore, final ContainerCommandService containerCommands) {
+        this.profileStore = Objects.requireNonNull(profileStore, "profileStore");
         this.containerCommands = Objects.requireNonNull(containerCommands, "containerCommands");
     }
 
@@ -37,7 +32,7 @@ public final class ServerStatusService implements Service {
     public OperationResult<ServerStatusDetail> getServerStatus() {
         final boolean isConfigured;
         try {
-            isConfigured = Files.isRegularFile(settingsFile);
+            isConfigured = profileStore.isConfigured();
         } catch (final SecurityException checkException) {
             return OperationResult.failure(new io.github.lrobles917.servercraft.core.UserFacingError(
                     "The settings folder could not be read",

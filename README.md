@@ -76,7 +76,9 @@ servercraft.bat         # Windows
 ```
 
 The first run builds the app. To use it without the window, add
-`--headless up`, `down`, `status` or `logs`.
+`--headless up`, `down`, `status` or `logs`. `--headless profiles` lists the
+servers you have saved, and `--headless up --profile "<name>"` switches to one
+of them and starts it. Stop the running one first: only one runs at a time.
 
 ---
 

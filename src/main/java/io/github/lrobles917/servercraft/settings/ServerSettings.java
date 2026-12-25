@@ -7,8 +7,10 @@ import java.util.Optional;
 
 /**
  * One server definition, as the owner sets it in the setup screen (#5) and ServerCraft
- * turns into {@code compose.yaml} and {@code .env} (#4). The pack itself is not in here:
- * it comes from the built-in pack plus the optional instance below, resolved by
+ * turns into {@code compose.yaml} and {@code .env} (#4). The ports and the tunnel
+ * addresses are the same for every saved server (#39): {@code ProfileStoreService} keeps
+ * them in {@code host.json} and fills them in here. The pack itself is not in here: it
+ * comes from the built-in pack plus the optional instance below, resolved by
  * {@code PackResolutionService}.
  *
  * @param instanceDirectory  the owner's CurseForge instance, whose added mods are picked
@@ -91,6 +93,21 @@ public record ServerSettings(
     public ServerSettings withMemoryGigabytes(final Optional<Integer> chosenGigabytes) {
         return new ServerSettings(instanceDirectory, chosenGigabytes, worldType, gamePort, voicePort,
                 motd, whitelistedPlayers, operators, difficulty, viewDistance, tunnelAddresses);
+    }
+
+    /**
+     * @param newMotd               the name in the server list
+     * @param newWhitelistedPlayers player names the server admits
+     * @param newOperators          player names with operator rights
+     * @return the defaults with these values, on this server's ports and tunnel addresses:
+     *         what another server on the same machine starts from
+     */
+    public ServerSettings createSettingsForNewServer(
+            final String newMotd, final List<String> newWhitelistedPlayers, final List<String> newOperators) {
+        final ServerSettings defaults = defaultSettings();
+        return new ServerSettings(defaults.instanceDirectory, defaults.memoryGigabytes, defaults.worldType,
+                gamePort, voicePort, newMotd, newWhitelistedPlayers, newOperators,
+                defaults.difficulty, defaults.viewDistance, tunnelAddresses);
     }
 
     /**

@@ -13,6 +13,7 @@ import java.util.Map;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.runtime.CommandOutput;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,7 +54,7 @@ class ServerStatusServiceTest {
                         Map.entry("HOME", homeDirectory.toString()),
                         Map.entry("XDG_CONFIG_HOME", configDirectory.toString())),
                 "Linux", homeDirectory);
-        return new ServerStatusService(appPaths, new ContainerCommandService(
+        return new ServerStatusService(new ProfileStoreService(appPaths), new ContainerCommandService(
                 runner(), List.of("podman", "compose"), homeDirectory.resolve("compose.yaml")));
     }
 

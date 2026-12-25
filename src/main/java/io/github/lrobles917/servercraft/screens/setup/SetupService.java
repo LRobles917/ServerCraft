@@ -26,19 +26,20 @@ import io.github.lrobles917.servercraft.pack.PackDefinition;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.profile.ProfileStoreService;
+import io.github.lrobles917.servercraft.profile.ServerProfile;
 import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
-import io.github.lrobles917.servercraft.settings.SettingsFileService;
 
 /**
  * Saves the setup screen's choices. The pack is resolved first, so a CurseForge
  * instance that can't be used changes nothing. Unknown added mods block the save: the
  * screen asks about them ({@link #findUnknownMods}, {@link #saveModSides}), never a
- * guess. Then come the settings file, the {@code .env} once, the playit.gg key (#8), and
- * the generated compose.yaml with the RAM rules applied. On success the server screen
- * can Start.
+ * guess. Then come the active server's settings (#39), the {@code .env} once, the
+ * playit.gg key (#8), and the generated compose.yaml with the RAM rules applied. On
+ * success the server screen can Start.
  */
 public final class SetupService implements Service {
 
@@ -53,7 +54,7 @@ public final class SetupService implements Service {
     public static final String PLAYIT_AGENTS_URL = "https://playit.gg/account/agents";
 
     private final AppPathsService appPaths;
-    private final SettingsFileService settingsFileService;
+    private final ProfileStoreService profileStore;
     private final EnvFileService envFileService;
     private final ComposeWriterService composeWriterService;
     private final ModClassificationService modClassificationService;
@@ -67,7 +68,7 @@ public final class SetupService implements Service {
      */
     public SetupService(final AppPathsService appPaths, final boolean addSelinuxMountLabel) {
         this.appPaths = Objects.requireNonNull(appPaths, "appPaths");
-        this.settingsFileService = new SettingsFileService();
+        this.profileStore = new ProfileStoreService(appPaths);
         this.envFileService = new EnvFileService();
         this.composeWriterService = new ComposeWriterService(addSelinuxMountLabel);
         this.modClassificationService = new ModClassificationService(Optional.of(getOwnerModSidesFile()));
@@ -89,10 +90,18 @@ public final class SetupService implements Service {
 
     /**
      * @return the pack the setup screen offers world types and a default name for; the
-     *         built-in one until servers can have different packs (#39)
+     *         built-in one until servers can have different packs (#41)
      */
     public PackDefinition getPackDefinition() {
         return BuiltInPackSource.getPackDefinition();
+    }
+
+    /**
+     * @return the settings of the server the setup screen edits, the defaults before the
+     *         first save; or a readable error
+     */
+    public OperationResult<ServerSettings> loadSettings() {
+        return profileStore.loadActiveProfile().map(ServerProfile::settings);
     }
 
     /**
@@ -100,7 +109,8 @@ public final class SetupService implements Service {
      *         the key itself is never read back
      */
     public boolean isPlayitKeyStored() {
-        return playitKeyFileService.isKeyStored(getHostPaths().getPlayitSecretKeyFile());
+        return playitKeyFileService.isKeyStored(
+                appPaths.getDataDirectory().resolve(PlayitKeyFileService.KEY_FILE_NAME));
     }
 
     /**
@@ -131,8 +141,13 @@ public final class SetupService implements Service {
         if (!pack.unknownMods().isEmpty()) {
             return OperationResult.failure(PackResolutionService.createUnknownModsError(pack.unknownMods()));
         }
-        final OperationResult<Void> settingsWriteResult =
-                settingsFileService.writeSettings(appPaths.getConfigDirectory().resolve("server.json"), settings);
+        final OperationResult<HostPaths> hostPathsResult =
+                profileStore.loadActiveProfile().map(profileStore::getHostPaths);
+        if (hostPathsResult.isFailure()) {
+            return OperationResult.failure(hostPathsResult.getError());
+        }
+        final HostPaths hostPaths = hostPathsResult.getValue();
+        final OperationResult<Void> settingsWriteResult = profileStore.saveActiveSettings(settings);
         if (settingsWriteResult.isFailure()) {
             return OperationResult.failure(settingsWriteResult.getError());
         }
@@ -140,7 +155,6 @@ public final class SetupService implements Service {
         if (envWriteResult.isFailure()) {
             return OperationResult.failure(envWriteResult.getError());
         }
-        final HostPaths hostPaths = getHostPaths();
         final OperationResult<Void> playitKeyResult = removePlayitKey
                 ? playitKeyFileService.deleteKey(hostPaths.getPlayitSecretKeyFile())
                 : playitSecretKey.isBlank()
@@ -149,7 +163,7 @@ public final class SetupService implements Service {
         if (playitKeyResult.isFailure()) {
             return OperationResult.failure(playitKeyResult.getError());
         }
-        final boolean isTunnelOn = isPlayitKeyStored();
+        final boolean isTunnelOn = playitKeyFileService.isKeyStored(hostPaths.getPlayitSecretKeyFile());
         final OperationResult<MemoryAllocation> memoryResult = memoryService.resolveMemoryAllocation(
                 settings.memoryGigabytes(), System.getenv(), OptionalInt.empty(),
                 pack.definition().memoryGuidance());
@@ -209,10 +223,6 @@ public final class SetupService implements Service {
                 .map(gameAddress -> " Friends join at " + gameAddress + " once the server runs.")
                 .orElse(" The playit.gg tunnel starts with the server; add the address friends type"
                         + " to show it on the server screen.");
-    }
-
-    private HostPaths getHostPaths() {
-        return new HostPaths(appPaths.getDataDirectory(), appPaths.getCacheDirectory());
     }
 
     /**

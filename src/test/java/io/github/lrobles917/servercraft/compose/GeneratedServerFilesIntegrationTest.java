@@ -49,7 +49,8 @@ class GeneratedServerFilesIntegrationTest {
         final MemoryAllocation memory =
                 MemoryAllocationService.createForThisComputer(new ProcessCommandRunner()).suggestMemoryAllocation(pack.definition().memoryGuidance()).getValue();
         final HostPaths hostPaths = new HostPaths(
-                generationDirectory, AppPathsService.forCurrentSystem().getCacheDirectory());
+                generationDirectory, AppPathsService.forCurrentSystem().getCacheDirectory(),
+                generationDirectory.resolve("data"));
         final boolean linuxHost = System.getProperty("os.name", "")
                 .toLowerCase(Locale.ROOT).contains("linux");
         final OperationResult<Void> composeWriteResult = new ComposeWriterService(linuxHost)

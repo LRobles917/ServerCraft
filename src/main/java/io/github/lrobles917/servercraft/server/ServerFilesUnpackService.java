@@ -76,7 +76,7 @@ public final class ServerFilesUnpackService implements Service {
      * @param hostPaths where the server's files live
      */
     public ServerFilesUnpackService(final HostPaths hostPaths) {
-        this.dataFolder = Objects.requireNonNull(hostPaths, "hostPaths").getServerWorldDirectory();
+        this.dataFolder = Objects.requireNonNull(hostPaths, "hostPaths").serverWorldDirectory();
     }
 
     /**
