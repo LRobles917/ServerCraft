@@ -86,7 +86,7 @@ public final class InstanceChangeService implements Service {
      */
     public OperationResult<String> applyChange(final Notice notice) {
         Objects.requireNonNull(notice, "notice");
-        return profileStore.findProfile(notice.profileId())
+        return profileStore.loadProfileById(notice.profileId())
                 .flatMap(profilePackService::applyInstanceChange)
                 .map(ignoredProfile -> "The server's added mods now match your CurseForge instance. "
                         + "They are put in place the next time you press Start.");

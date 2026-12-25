@@ -178,7 +178,7 @@ class ContainerCommandServiceTest {
     void consoleCommandsGoThroughRconCli() {
         final RecordingRunner runner = new RecordingRunner();
         runner.answersByCommand.put("podman exec servercraft rcon-cli list",
-                new CommandOutput(0, "There are 0 of a max of 20 players online"));
+                new CommandOutput(0, "There are 0 of a max of 20 players online\n\u001B[0m\n"));
 
         final OperationResult<String> listResult = service(runner).sendConsoleCommand("list");
 

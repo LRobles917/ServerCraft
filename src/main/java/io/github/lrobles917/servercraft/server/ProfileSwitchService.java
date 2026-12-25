@@ -60,18 +60,23 @@ public final class ProfileSwitchService implements Service {
      *         throws
      */
     public OperationResult<ServerProfile> switchToProfile(final String nameOrId) {
-        final OperationResult<ServerProfile> wantedResult = profileStore.findProfile(nameOrId);
+        return profileStore.findProfile(nameOrId).flatMap(this::switchTo);
+    }
+
+    /**
+     * @param wantedProfile the server to make active
+     * @return the active server, or a readable error with the old one still active; never
+     *         throws
+     */
+    public OperationResult<ServerProfile> switchTo(final ServerProfile wantedProfile) {
+        Objects.requireNonNull(wantedProfile, "wantedProfile");
         // Only the ID: the way out of an active server whose file is broken is to switch.
         final OperationResult<String> activeIdResult = profileStore.readActiveProfileId();
-        if (wantedResult.isFailure()) {
-            return wantedResult;
-        }
         if (activeIdResult.isFailure()) {
             return OperationResult.failure(activeIdResult.getError());
         }
-        final ServerProfile wantedProfile = wantedResult.getValue();
         if (wantedProfile.id().equals(activeIdResult.getValue())) {
-            return wantedResult;
+            return OperationResult.success(wantedProfile);
         }
         final OperationResult<Boolean> runningResult = runningCheck.get();
         if (runningResult.isFailure()) {
@@ -97,7 +102,7 @@ public final class ProfileSwitchService implements Service {
             }
             return OperationResult.failure(saveResult.getError());
         }
-        return wantedResult;
+        return OperationResult.success(wantedProfile);
     }
 
     private OperationResult<MemoryAllocation> prepareComposeFile(final ServerProfile profile) {

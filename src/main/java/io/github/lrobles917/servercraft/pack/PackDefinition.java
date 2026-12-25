@@ -56,6 +56,13 @@ public record PackDefinition(
     }
 
     /**
+     * @return its name and version, e.g. "Ambient Odyssey 1.8.1"
+     */
+    public String getDisplayName() {
+        return (packName + " " + packVersion).trim();
+    }
+
+    /**
      * @return the world types to choose from, the suggested one first: the pack's own when
      *         ServerCraft knows them, otherwise whatever the pack's server.properties says;
      *         then the ones every Minecraft server has

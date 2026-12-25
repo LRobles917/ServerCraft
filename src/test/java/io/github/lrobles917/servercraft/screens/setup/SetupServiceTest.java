@@ -59,7 +59,8 @@ class SetupServiceTest {
                 appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
 
         final OperationResult<String> saveResult =
-                new SetupService(appPaths, true).saveSetup(settingsWith(Optional.empty()), "test-key");
+                new SetupService(appPaths, true, SetupTarget.firstServer())
+                        .saveSetup(settingsWith(Optional.empty()), "test-key");
 
         assertTrue(saveResult.isSuccess(), () -> saveResult.isFailure()
                 ? saveResult.getError().toString() : "unexpected failure");
@@ -82,7 +83,7 @@ class SetupServiceTest {
             @TempDir final Path cacheDirectory) throws IOException {
         final AppPathsService appPaths =
                 appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
-        final SetupService setupService = new SetupService(appPaths, true);
+        final SetupService setupService = new SetupService(appPaths, true, SetupTarget.firstServer());
         assertTrue(setupService.saveSetup(settingsWith(Optional.empty()), "first-key").isSuccess());
 
         final OperationResult<String> secondSave =
@@ -101,7 +102,8 @@ class SetupServiceTest {
                 appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
 
         final OperationResult<String> saveResult =
-                new SetupService(appPaths, true).saveSetup(settingsWith(Optional.empty()), "");
+                new SetupService(appPaths, true, SetupTarget.firstServer())
+                        .saveSetup(settingsWith(Optional.empty()), "");
 
         assertTrue(saveResult.isFailure());
         assertEquals("No CurseForge API key", saveResult.getError().getErrorTitle());
@@ -119,7 +121,7 @@ class SetupServiceTest {
         final AppPathsService appPaths =
                 appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
 
-        final OperationResult<String> saveResult = new SetupService(appPaths, true)
+        final OperationResult<String> saveResult = new SetupService(appPaths, true, SetupTarget.firstServer())
                 .saveSetup(settingsWith(Optional.of(instanceDirectory)), "test-key");
 
         assertTrue(saveResult.isFailure());
@@ -140,7 +142,7 @@ class SetupServiceTest {
                 """);
         final AppPathsService appPaths =
                 appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
-        final SetupService setupService = new SetupService(appPaths, true);
+        final SetupService setupService = new SetupService(appPaths, true, SetupTarget.firstServer());
         assertEquals(List.of("Pretty Tooltips", "Mystery Mod"),
                 setupService.findUnknownMods(Optional.of(instanceDirectory)).getValue().stream()
                         .map(ModReference::displayName).toList());
@@ -169,7 +171,8 @@ class SetupServiceTest {
                 "broken", List.of(), List.of(), Optional.of("normal"), Optional.of(10));
 
         final OperationResult<String> saveResult =
-                new SetupService(appPaths, true).saveSetup(samePortTwice, "test-key");
+                new SetupService(appPaths, true, SetupTarget.firstServer())
+                        .saveSetup(samePortTwice, "test-key");
 
         assertTrue(saveResult.isFailure());
         assertEquals("Settings are not valid", saveResult.getError().getErrorTitle());
@@ -185,7 +188,8 @@ class SetupServiceTest {
                 """);
 
         final OperationResult<PackCheck> checkResult = new SetupService(
-                appPathsAt(homeDirectory, homeDirectory, homeDirectory, homeDirectory), true)
+                appPathsAt(homeDirectory, homeDirectory, homeDirectory, homeDirectory), true,
+                SetupTarget.firstServer())
                 .checkPack(Optional.of(instanceDirectory));
 
         assertTrue(checkResult.isSuccess(), () -> checkResult.isFailure()
@@ -199,7 +203,8 @@ class SetupServiceTest {
     void checkingAFolderWithoutAnInstanceSaysSo(
             @TempDir final Path homeDirectory, @TempDir final Path emptyDirectory) {
         final OperationResult<PackCheck> checkResult = new SetupService(
-                appPathsAt(homeDirectory, homeDirectory, homeDirectory, homeDirectory), true)
+                appPathsAt(homeDirectory, homeDirectory, homeDirectory, homeDirectory), true,
+                SetupTarget.firstServer())
                 .checkPack(Optional.of(emptyDirectory));
 
         assertTrue(checkResult.isFailure());
@@ -214,7 +219,8 @@ class SetupServiceTest {
                 """);
 
         final OperationResult<PackCheck> checkResult = new SetupService(
-                appPathsAt(homeDirectory, homeDirectory, homeDirectory, homeDirectory), true)
+                appPathsAt(homeDirectory, homeDirectory, homeDirectory, homeDirectory), true,
+                SetupTarget.firstServer())
                 .checkPack(Optional.of(instanceDirectory));
 
         assertTrue(checkResult.isSuccess());
@@ -250,7 +256,7 @@ class SetupServiceTest {
             @TempDir final Path cacheDirectory) {
         final AppPathsService appPaths =
                 appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
-        final SetupService setupService = new SetupService(appPaths, true);
+        final SetupService setupService = new SetupService(appPaths, true, SetupTarget.firstServer());
         final ServerSettings settings = settingsWith(Optional.empty());
         final ServerSettings tunnelSettings = new ServerSettings(
                 settings.instanceDirectory(), settings.memoryGigabytes(), settings.worldType(), settings.gamePort(),
@@ -260,7 +266,7 @@ class SetupServiceTest {
         final Path keyFile = dataDirectory.resolve("servercraft/playit-secret-key");
 
         final OperationResult<String> tunnelOnSave =
-                setupService.saveSetup(tunnelSettings, "test-key", "0123456789abcdef".repeat(4), false);
+                setupService.saveSetup("", tunnelSettings, "test-key", "0123456789abcdef".repeat(4), false);
 
         assertTrue(tunnelOnSave.isSuccess(), () -> tunnelOnSave.getError().toString());
         assertTrue(tunnelOnSave.getValue().endsWith(" Friends join at edu-cgi.tun.ply.gg once the server runs."));
@@ -269,11 +275,11 @@ class SetupServiceTest {
         assertFalse(read(dataDirectory.resolve("servercraft/.env")).contains("0123456789abcdef"),
                 "the playit key never goes into .env");
 
-        final OperationResult<String> keepSave = setupService.saveSetup(tunnelSettings, "", "", false);
+        final OperationResult<String> keepSave = setupService.saveSetup("", tunnelSettings, "", "", false);
         assertTrue(keepSave.isSuccess());
         assertTrue(Files.isRegularFile(keyFile), "a blank key field keeps the stored key");
 
-        final OperationResult<String> tunnelOffSave = setupService.saveSetup(tunnelSettings, "", "", true);
+        final OperationResult<String> tunnelOffSave = setupService.saveSetup("", tunnelSettings, "", "", true);
         assertTrue(tunnelOffSave.isSuccess());
         assertFalse(Files.exists(keyFile));
         assertFalse(read(dataDirectory.resolve("servercraft/compose.yaml")).contains("playit"));
@@ -286,8 +292,8 @@ class SetupServiceTest {
         final AppPathsService appPaths =
                 appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
 
-        final OperationResult<String> saveResult = new SetupService(appPaths, true)
-                .saveSetup(settingsWith(Optional.empty()), "test-key", "SECRET_KEY=abc", false);
+        final OperationResult<String> saveResult = new SetupService(appPaths, true, SetupTarget.firstServer())
+                .saveSetup("", settingsWith(Optional.empty()), "test-key", "SECRET_KEY=abc", false);
 
         assertTrue(saveResult.isFailure());
         assertEquals("That is not a playit.gg secret key", saveResult.getError().getErrorTitle());
@@ -298,16 +304,21 @@ class SetupServiceTest {
     private static AppPathsService saveBuiltInServer(final Path homeDirectory) throws IOException {
         final AppPathsService appPaths = appPathsAt(homeDirectory, homeDirectory.resolve("config"),
                 homeDirectory.resolve("data"), homeDirectory.resolve("cache"));
-        assertTrue(new SetupService(appPaths, true).saveSetup(settingsWith(Optional.empty()), "test-key").isSuccess());
+        assertTrue(new SetupService(appPaths, true, SetupTarget.firstServer())
+                .saveSetup(settingsWith(Optional.empty()), "test-key").isSuccess());
         InstanceFixtures.writeOtherPack(homeDirectory.resolve("Odyssey"), "");
         return appPaths;
     }
 
     /** With an answer for the Java version, so no test asks Mojang. */
     private static SetupService setupServiceAt(final AppPathsService appPaths) {
+        return setupServiceAt(appPaths, SetupTarget.firstServer());
+    }
+
+    private static SetupService setupServiceAt(final AppPathsService appPaths, final SetupTarget target) {
         final ModClassificationService classification = new ModClassificationService(Optional.of(
                 appPaths.getConfigDirectory().resolve(ModClassificationService.OWNER_SIDES_FILE_NAME)));
-        return new SetupService(appPaths, true, new InstanceFinderService(
+        return new SetupService(appPaths, true, target, new InstanceFinderService(
                 appPaths.getConfigDirectory().resolve("none.json"), List.of()),
                 classification,
                 new PackResolutionService(classification, minecraftVersion -> OperationResult.success(21)));
@@ -379,6 +390,59 @@ class SetupServiceTest {
         assertEquals(List.of(), setupService.findUnknownMods(Optional.of(instanceDirectory)).getValue());
         assertTrue(setupService.saveSetup(serverBefore.settings(), "").isSuccess());
         assertEquals(serverBefore, setupService.loadServer().getValue());
+    }
+
+    @Test
+    void addingAServerLeavesTheActiveOneAndItsComposeFileAlone(@TempDir final Path homeDirectory)
+            throws IOException {
+        final AppPathsService appPaths = saveBuiltInServer(homeDirectory);
+        final Path composeFile = appPaths.getDataDirectory().resolve("compose.yaml");
+        final String composeBefore = read(composeFile);
+        final ServerProfile activeBefore = setupServiceAt(appPaths).loadServer().getValue();
+        final SetupService setupService = setupServiceAt(appPaths, SetupTarget.newServer());
+        final ServerSettings draftSettings = setupService.loadServer().getValue().settings();
+        assertEquals("Vault Hunters Third Edition Remastered 2", setupService.loadServer().getValue().name());
+        assertEquals(List.of("SneakyHelix"), draftSettings.whitelistedPlayers());
+
+        final OperationResult<String> saveResult = setupService.saveSetup("Odyssey nights", new ServerSettings(
+                Optional.of(homeDirectory.resolve("Odyssey")), Optional.empty(), WorldType.FROM_PACK, 25565, 24454,
+                "", draftSettings.whitelistedPlayers(), List.of(), Optional.empty(), Optional.empty()),
+                "", "", false);
+
+        assertTrue(saveResult.isSuccess(), () -> saveResult.getError().toString());
+        assertTrue(saveResult.getValue().startsWith("Added Odyssey nights: Ambient Odyssey 1.8.1"),
+                saveResult.getValue());
+        assertEquals(composeBefore, read(composeFile));
+        assertEquals(activeBefore, setupServiceAt(appPaths).loadServer().getValue());
+
+        // Changing the server that isn't active leaves the active one's files alone too.
+        final SetupService addedServerSetup = setupServiceAt(appPaths, SetupTarget.existingServer("odyssey-nights"));
+        final ServerProfile addedServer = addedServerSetup.loadServer().getValue();
+        assertTrue(addedServerSetup.saveSetup(
+                "Odyssey days", addedServer.settings().withMotd("Hello"), "", "", false).isSuccess());
+        assertEquals("Odyssey days", addedServerSetup.loadServer().getValue().name());
+        assertEquals("Hello", addedServerSetup.loadServer().getValue().settings().motd());
+        assertEquals(composeBefore, read(composeFile));
+        assertEquals(activeBefore, setupServiceAt(appPaths).loadServer().getValue());
+    }
+
+    @Test
+    void aServerThatCantBeAddedLeavesNothingBehind(@TempDir final Path homeDirectory) throws IOException {
+        final AppPathsService appPaths = saveBuiltInServer(homeDirectory);
+        final SetupService setupService = setupServiceAt(appPaths, SetupTarget.newServer());
+        final Path profilesFolder = appPaths.getConfigDirectory().resolve("profiles");
+
+        final OperationResult<String> takenNameSave = setupService.saveSetup(
+                "vault hunters third edition remastered", settingsWith(Optional.empty()), "", "", false);
+        Files.delete(appPaths.getDataDirectory().resolve(".env"));
+        final OperationResult<String> noKeySave = setupService.saveSetup(
+                "Another", settingsWith(Optional.empty()), "", "", false);
+
+        assertEquals("That name can't be used", takenNameSave.getError().getErrorTitle());
+        assertEquals("No CurseForge API key", noKeySave.getError().getErrorTitle());
+        try (var profileFolders = Files.list(profilesFolder)) {
+            assertEquals(1, profileFolders.count());
+        }
     }
 
     private static String read(final Path file) {

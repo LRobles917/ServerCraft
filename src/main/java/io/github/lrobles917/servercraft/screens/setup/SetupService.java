@@ -39,13 +39,13 @@ import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 
 /**
- * Saves the setup screen's choices. The pack is worked out first, so a CurseForge
+ * Saves the setup screen's choices for one server ({@link SetupTarget}). The pack is worked out first, so a CurseForge
  * instance that can't be used changes nothing. A server keeps the pack stored with it for
  * as long as the same instance is chosen, and one that already has a world can't get
  * another pack (#41). Unknown added mods block the save: the screen asks about them
- * ({@link #findUnknownMods}, {@link #saveModSides}), never a guess. Then come the active
+ * ({@link #findUnknownMods}, {@link #saveModSides}), never a guess. Then come the
  * server's settings and pack, the {@code .env} once, the playit.gg key (#8), and the
- * generated compose.yaml with the RAM rules applied. On success the server screen can
+ * generated compose.yaml with the RAM rules applied, when it is the active server. On success the server screen can
  * Start.
  */
 public final class SetupService implements Service {
@@ -61,6 +61,7 @@ public final class SetupService implements Service {
     public static final String PLAYIT_AGENTS_URL = "https://playit.gg/account/agents";
 
     private final AppPathsService appPaths;
+    private final SetupTarget target;
     private final ProfileStoreService profileStore;
     private final EnvFileService envFileService;
     private final ComposeWriterService composeWriterService;
@@ -73,9 +74,11 @@ public final class SetupService implements Service {
     /**
      * @param appPaths              the per-OS paths the files are written into
      * @param addSelinuxMountLabel  true on Linux, where bind mounts need {@code :Z}
+     * @param target                the server to set up
      */
-    public SetupService(final AppPathsService appPaths, final boolean addSelinuxMountLabel) {
-        this(appPaths, addSelinuxMountLabel,
+    public SetupService(
+            final AppPathsService appPaths, final boolean addSelinuxMountLabel, final SetupTarget target) {
+        this(appPaths, addSelinuxMountLabel, target,
                 InstanceFinderService.createFor(
                         System.getenv(), System.getProperty("os.name", ""), Path.of(System.getProperty("user.home"))),
                 new ModClassificationService(Optional.of(findOwnerModSidesFile(appPaths))));
@@ -84,15 +87,17 @@ public final class SetupService implements Service {
     private SetupService(
             final AppPathsService appPaths,
             final boolean addSelinuxMountLabel,
+            final SetupTarget target,
             final InstanceFinderService instanceFinderService,
             final ModClassificationService modClassificationService) {
-        this(appPaths, addSelinuxMountLabel, instanceFinderService, modClassificationService,
+        this(appPaths, addSelinuxMountLabel, target, instanceFinderService, modClassificationService,
                 new PackResolutionService(modClassificationService));
     }
 
     /**
      * @param appPaths              the per-OS paths the files are written into
      * @param addSelinuxMountLabel  true on Linux, where bind mounts need {@code :Z}
+     * @param target                the server to set up
      * @param instanceFinderService finds the CurseForge instances to choose from
      * @param modClassificationService says which side each added mod belongs on, and keeps
      *                                 the owner's answers
@@ -101,9 +106,11 @@ public final class SetupService implements Service {
     public SetupService(
             final AppPathsService appPaths,
             final boolean addSelinuxMountLabel,
+            final SetupTarget target,
             final InstanceFinderService instanceFinderService,
             final ModClassificationService modClassificationService,
             final PackResolutionService packResolutionService) {
+        this.target = Objects.requireNonNull(target, "target");
         this.instanceFinderService = Objects.requireNonNull(instanceFinderService, "instanceFinderService");
         this.appPaths = Objects.requireNonNull(appPaths, "appPaths");
         this.profileStore = new ProfileStoreService(appPaths);
@@ -117,22 +124,46 @@ public final class SetupService implements Service {
     }
 
     /**
-     * Saves without touching the playit.gg key.
+     * Saves without touching the server's name or the playit.gg key.
      *
      * @param settings         the setup screen's choices, validated on save
      * @param curseForgeApiKey the user's own key; blank means "the stored one stays"
      * @return a one-line confirmation for the window, or a readable error; never throws
      */
     public OperationResult<String> saveSetup(final ServerSettings settings, final String curseForgeApiKey) {
-        return saveSetup(settings, curseForgeApiKey, "", false);
+        return saveSetup("", settings, curseForgeApiKey, "", false);
     }
 
     /**
-     * @return the server the setup screen edits, with the defaults before the first save; or
-     *         a readable error
+     * @return the server the setup screen edits: with the defaults before the first save,
+     *         and for a new one with this PC's players, ports and tunnel addresses; or a
+     *         readable error
      */
     public OperationResult<ServerProfile> loadServer() {
-        return profileStore.loadActiveProfile();
+        return switch (target.kind()) {
+            case FIRST_SERVER -> profileStore.loadActiveProfile();
+            case EXISTING_SERVER -> profileStore.loadProfileById(target.serverId());
+            case NEW_SERVER -> profileStore.loadActiveProfile().map(this::createDraftServer);
+        };
+    }
+
+    /** A new server before it is saved: it has no folders yet, and no pack is stored. */
+    private ServerProfile createDraftServer(final ServerProfile activeServer) {
+        final PackDefinition builtInPack = BuiltInPackSource.getPackDefinition();
+        return new ServerProfile("", suggestServerName(builtInPack), "",
+                activeServer.settings().createSettingsForNewServer(
+                        Optional.empty(),
+                        ServerSettings.createDefaultMotd(builtInPack.packName()),
+                        builtInPack.getOfferedWorldTypes().getFirst()),
+                Optional.empty());
+    }
+
+    /**
+     * @param pack the pack a new server would run
+     * @return a name for it that no other server has
+     */
+    public String suggestServerName(final PackDefinition pack) {
+        return profileStore.suggestName(pack.packName());
     }
 
     /**
@@ -144,7 +175,7 @@ public final class SetupService implements Service {
         return server.settings().instanceDirectory()
                 .map(instanceDirectory -> new PackChoice(Optional.of(instanceDirectory),
                         server.pack().isPresent()
-                                ? (pack.packName() + " " + pack.packVersion()).trim()
+                                ? pack.getDisplayName()
                                 : String.valueOf(instanceDirectory.getFileName())))
                 .orElseGet(SetupService::createBuiltInPackChoice);
     }
@@ -178,6 +209,8 @@ public final class SetupService implements Service {
     }
 
     /**
+     * @param chosenName       what the owner calls the server; blank keeps the name it has, or
+     *                         names a new one after its pack
      * @param chosenSettings   the setup screen's choices, validated on save; a blank name in
      *                         the server list becomes one made from the pack's name
      * @param curseForgeApiKey the user's own key; blank means "the stored one stays"
@@ -186,14 +219,20 @@ public final class SetupService implements Service {
      * @return a one-line confirmation for the window, or a readable error; never throws
      */
     public OperationResult<String> saveSetup(
+            final String chosenName,
             final ServerSettings chosenSettings,
             final String curseForgeApiKey,
             final String playitSecretKey,
             final boolean removePlayitKey) {
+        Objects.requireNonNull(chosenName, "chosenName");
         Objects.requireNonNull(chosenSettings, "chosenSettings");
         Objects.requireNonNull(curseForgeApiKey, "curseForgeApiKey");
         Objects.requireNonNull(playitSecretKey, "playitSecretKey");
-        final OperationResult<ServerProfile> serverResult = profileStore.loadActiveProfile();
+        final OperationResult<Void> keyCheckResult = requireApiKey(curseForgeApiKey);
+        if (keyCheckResult.isFailure()) {
+            return OperationResult.failure(keyCheckResult.getError());
+        }
+        final OperationResult<ServerProfile> serverResult = loadServer();
         if (serverResult.isFailure()) {
             return OperationResult.failure(serverResult.getError());
         }
@@ -212,11 +251,12 @@ public final class SetupService implements Service {
         }
         final ServerSettings settings =
                 applyPackDefaults(chosenSettings, server.getPackDefinition(), pack.definition());
-        final HostPaths hostPaths = profileStore.getHostPaths(server);
-        final OperationResult<Void> settingsWriteResult = profileStore.saveActiveServer(settings, pack);
-        if (settingsWriteResult.isFailure()) {
-            return OperationResult.failure(settingsWriteResult.getError());
+        final OperationResult<ServerProfile> serverWriteResult = saveServer(server, chosenName, settings, pack);
+        if (serverWriteResult.isFailure()) {
+            return OperationResult.failure(serverWriteResult.getError());
         }
+        final ServerProfile savedServer = serverWriteResult.getValue();
+        final HostPaths hostPaths = profileStore.getHostPaths(savedServer);
         final OperationResult<Void> envWriteResult = storeApiKey(curseForgeApiKey);
         if (envWriteResult.isFailure()) {
             return OperationResult.failure(envWriteResult.getError());
@@ -236,21 +276,49 @@ public final class SetupService implements Service {
         if (memoryResult.isFailure()) {
             return OperationResult.failure(memoryResult.getError());
         }
-        final OperationResult<Void> composeWriteResult = composeWriterService.writeComposeFile(
-                appPaths.getDataDirectory().resolve("compose.yaml"),
-                settings, pack, memoryResult.getValue(), hostPaths, isTunnelOn);
-        if (composeWriteResult.isFailure()) {
-            return OperationResult.failure(composeWriteResult.getError());
+        final OperationResult<String> activeIdResult = profileStore.readActiveProfileId();
+        if (activeIdResult.isFailure()) {
+            return OperationResult.failure(activeIdResult.getError());
+        }
+        if (activeIdResult.getValue().equals(savedServer.id())) {
+            // There is one compose.yaml, always the active server's.
+            final OperationResult<Void> composeWriteResult = composeWriterService.writeComposeFile(
+                    appPaths.getDataDirectory().resolve("compose.yaml"),
+                    settings, pack, memoryResult.getValue(), hostPaths, isTunnelOn);
+            if (composeWriteResult.isFailure()) {
+                return OperationResult.failure(composeWriteResult.getError());
+            }
         }
         final List<String> serverModNames = pack.serverMods().stream()
                 .map(serverMod -> serverMod.displayName())
                 .collect(Collectors.toList());
         return OperationResult.success(
-                "Saved: " + pack.definition().packName() + " " + pack.definition().packVersion()
+                (target.kind() == SetupTarget.Kind.NEW_SERVER ? "Added " + savedServer.name() + ": " : "Saved: ")
+                        + pack.definition().getDisplayName()
                         + (serverModNames.isEmpty() ? "" : " with " + String.join(", ", serverModNames))
                         + ", " + memoryResult.getValue().gigabytes() + " GB of RAM ("
                         + memoryResult.getValue().reason() + ")."
                         + describeInternetAccess(settings, isTunnelOn));
+    }
+
+    private OperationResult<ServerProfile> saveServer(
+            final ServerProfile server,
+            final String chosenName,
+            final ServerSettings settings,
+            final ResolvedPack pack) {
+        return switch (target.kind()) {
+            case FIRST_SERVER -> profileStore.saveActiveServer(settings, pack)
+                    .flatMap(ignoredSave -> profileStore.loadActiveProfile());
+            case EXISTING_SERVER -> profileStore
+                    .checkName(chosenName.isBlank() ? server.name() : chosenName, Optional.of(server.id()))
+                    .flatMap(checkedName -> {
+                        final ServerProfile changedServer =
+                                server.withName(checkedName).withSettings(settings).withPack(pack);
+                        return profileStore.saveProfile(changedServer).map(ignoredSave -> changedServer);
+                    });
+            case NEW_SERVER -> profileStore.createProfile(
+                    chosenName.isBlank() ? suggestServerName(pack.definition()) : chosenName, settings, pack);
+        };
     }
 
     /**
@@ -261,7 +329,7 @@ public final class SetupService implements Service {
      *         never throws
      */
     public OperationResult<List<ModReference>> findUnknownMods(final Optional<Path> instanceDirectory) {
-        return profileStore.loadActiveProfile()
+        return loadServer()
                 .flatMap(server -> choosePack(server, instanceDirectory))
                 .map(ResolvedPack::unknownMods);
     }
@@ -283,18 +351,15 @@ public final class SetupService implements Service {
         final PackDefinition chosenPack = packResult.getValue().definition();
         final boolean isOtherPack = chosenPack.packProjectId() != currentPack.packProjectId()
                 || server.pack().isPresent() && chosenPack.packFileId() != currentPack.packFileId();
-        return isOtherPack && hasServerFiles(profileStore.getHostPaths(server).serverWorldDirectory())
+        return isOtherPack && target.kind() != SetupTarget.Kind.NEW_SERVER
+                && hasServerFiles(profileStore.getHostPaths(server).serverWorldDirectory())
                 ? OperationResult.failure(new UserFacingError(
                         "This server already has a pack",
-                        "Its world was made with " + describePack(currentPack) + ", and "
-                                + describePack(chosenPack) + " could damage it.",
+                        "Its world was made with " + currentPack.getDisplayName() + ", and "
+                                + chosenPack.getDisplayName() + " could damage it.",
                         "",
-                        "Choose the pack it had before."))
+                        "Choose the pack it had before, or add another server for this one."))
                 : packResult;
-    }
-
-    private static String describePack(final PackDefinition pack) {
-        return (pack.packName() + " " + pack.packVersion()).trim();
     }
 
     private static boolean hasServerFiles(final Path worldDirectory) {
@@ -364,7 +429,7 @@ public final class SetupService implements Service {
      */
     public OperationResult<PackCheck> checkPack(final Optional<Path> instanceDirectory) {
         Objects.requireNonNull(instanceDirectory, "instanceDirectory");
-        final OperationResult<ServerProfile> serverResult = profileStore.loadActiveProfile();
+        final OperationResult<ServerProfile> serverResult = loadServer();
         if (serverResult.isFailure()) {
             return OperationResult.failure(serverResult.getError());
         }
@@ -386,7 +451,7 @@ public final class SetupService implements Service {
     /** What the server runs, without looking at an instance that may be gone. */
     private static String describeStoredPack(final ResolvedPack pack) {
         final PackDefinition definition = pack.definition();
-        return describePack(definition) + " \u00b7 Minecraft " + definition.minecraftVersion()
+        return definition.getDisplayName() + " \u00b7 Minecraft " + definition.minecraftVersion()
                 + " \u00b7 " + definition.modLoader().getDisplayName()
                 + (pack.serverMods().isEmpty() ? "" : " \u00b7 the server also installs " + pack.serverMods().stream()
                         .map(ModReference::displayName)
@@ -404,7 +469,7 @@ public final class SetupService implements Service {
         final int unknownCount = pack.unknownMods().size();
         final int clientOnlyCount = instance.addedMods().size() - addedServerModNames.size() - unknownCount;
         final StringBuilder summary = new StringBuilder(
-                "Found " + describePack(pack.definition()));
+                "Found " + pack.definition().getDisplayName());
         if (instance.addedMods().isEmpty()) {
             summary.append(" \u00b7 no mods added on top of the pack");
         } else {
@@ -428,11 +493,18 @@ public final class SetupService implements Service {
     }
 
     private OperationResult<Void> storeApiKey(final String curseForgeApiKey) {
+        return curseForgeApiKey.isBlank()
+                ? OperationResult.success(null)
+                : envFileService.writeEnvFile(
+                        appPaths.getDataDirectory().resolve(".env"),
+                        curseForgeApiKey.trim(),
+                        envFileService.generateRconPassword());
+    }
+
+    /** Checked before anything is written, so a save without a key doesn't half-add a server. */
+    private OperationResult<Void> requireApiKey(final String curseForgeApiKey) {
         if (!curseForgeApiKey.isBlank()) {
-            return envFileService.writeEnvFile(
-                    appPaths.getDataDirectory().resolve(".env"),
-                    curseForgeApiKey.trim(),
-                    envFileService.generateRconPassword());
+            return OperationResult.success(null);
         }
         return envFileService.readCurseForgeApiKey(appPaths.getDataDirectory().resolve(".env"))
                 .flatMap(storedKey -> storedKey.isBlank()

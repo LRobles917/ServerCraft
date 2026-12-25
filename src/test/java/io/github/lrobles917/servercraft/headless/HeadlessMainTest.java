@@ -170,9 +170,9 @@ class HeadlessMainTest {
         assertEquals(0, runCapturing("profiles", emptyOutput));
         assertTrue(emptyOutput.toString().contains("no saved servers yet"));
         assertTrue(profileStore.saveActiveSettings(ServerSettings.defaultSettings()).isSuccess());
-        assertTrue(profileStore.createProfile("Second world",
-                new PackResolutionService(new ModClassificationService()).resolvePack(Optional.empty()).getValue(),
-                Optional.empty()).isSuccess());
+        assertTrue(profileStore.createProfile("Second world", ServerSettings.defaultSettings(),
+                new PackResolutionService(new ModClassificationService())
+                        .resolvePack(Optional.empty()).getValue()).isSuccess());
         final StringBuilder output = new StringBuilder();
 
         assertEquals(0, runCapturing("profiles", output));
@@ -186,9 +186,9 @@ class HeadlessMainTest {
         final ProfileStoreService profileStore = new ProfileStoreService(appPaths());
         assertTrue(profileStore.saveActiveSettings(ServerSettings.defaultSettings()).isSuccess());
         final String firstId = profileStore.readActiveProfileId().getValue();
-        assertTrue(profileStore.createProfile("Second world",
-                new PackResolutionService(new ModClassificationService()).resolvePack(Optional.empty()).getValue(),
-                Optional.empty()).isSuccess());
+        assertTrue(profileStore.createProfile("Second world", ServerSettings.defaultSettings(),
+                new PackResolutionService(new ModClassificationService())
+                        .resolvePack(Optional.empty()).getValue()).isSuccess());
         answersByCommand.put("podman --version", new CommandOutput(0, "podman version 6.2.1"));
         answersByCommand.put("podman inspect --format {{.State.Running}} servercraft",
                 new CommandOutput(0, "true"));

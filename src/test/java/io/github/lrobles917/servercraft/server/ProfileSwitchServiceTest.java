@@ -64,7 +64,9 @@ class ProfileSwitchServiceTest {
                 Optional.empty(), Optional.of(9), WorldType.SKY_VAULTS, 25565, 24454, "Our vault server",
                 List.of("PlayerOne"), List.of(), Optional.of("normal"), Optional.of(10))).isSuccess());
         firstId = profileStore.readActiveProfileId().getValue();
-        assertTrue(profileStore.createProfile(SECOND_NAME, BUILT_IN_PACK, Optional.empty()).isSuccess());
+        assertTrue(profileStore.createProfile(SECOND_NAME,
+                profileStore.loadActiveProfile().getValue().settings().createSettingsForNewServer(
+                        Optional.empty(), SECOND_NAME, WorldType.SKY_VAULTS), BUILT_IN_PACK).isSuccess());
     }
 
     private OperationResult<ServerProfile> switchTo(final String nameOrId) {

@@ -223,46 +223,163 @@ public final class ProfileStoreService implements Service {
     }
 
     /**
-     * Saves another server, with a new world. It starts from its pack's defaults plus the
-     * active server's whitelist and operators, and doesn't become the active one.
+     * @param id a server's folder name under {@code profiles/}
+     * @return that server, or a readable error; never throws
+     */
+    public OperationResult<ServerProfile> loadProfileById(final String id) {
+        Objects.requireNonNull(id, "id");
+        if (!ID_PATTERN.matcher(id).matches()) {
+            return OperationResult.failure(new UserFacingError(
+                    "No such server", "There is no saved server called \"" + id + "\".", "", ""));
+        }
+        return readHostValues().flatMap(hostValues -> loadProfile(id, hostValues));
+    }
+
+    /**
+     * Saves another server, with a new world. It doesn't become the active one.
      *
-     * @param name              what the owner calls it; it must differ from every other
-     *                          server's name
-     * @param pack              the pack it runs, with every added mod sorted
-     * @param instanceDirectory the CurseForge instance the pack came from, or empty for the
-     *                          built-in one
+     * @param name     what the owner calls it; it must differ from every other server's name
+     * @param settings its settings; the ports and tunnel addresses stay the ones every
+     *                 server shares
+     * @param pack     the pack it runs, with every added mod sorted
      * @return the new server, or a readable error; never throws
      */
     public OperationResult<ServerProfile> createProfile(
-            final String name, final ResolvedPack pack, final Optional<Path> instanceDirectory) {
+            final String name, final ServerSettings settings, final ResolvedPack pack) {
+        return prepareProfile(name, settings, pack)
+                .flatMap(newProfile -> addProfile(newProfile).map(ignoredWrite -> newProfile));
+    }
+
+    /**
+     * Picks a new server's folders without writing anything, so its world can be put in
+     * place before {@link #addProfile} makes it a server.
+     *
+     * @param name     what the owner calls it
+     * @param settings its settings
+     * @param pack     the pack it runs, with every added mod sorted
+     * @return the server to add, or a readable error; never throws
+     */
+    public OperationResult<ServerProfile> prepareProfile(
+            final String name, final ServerSettings settings, final ResolvedPack pack) {
+        Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(pack, "pack");
-        Objects.requireNonNull(instanceDirectory, "instanceDirectory");
-        final String trimmedName = Objects.requireNonNull(name, "name").trim();
         if (!isConfigured()) {
             return OperationResult.failure(new UserFacingError(
                     "No server yet", "Another server can be added once the first one is set up.", "",
                     "Save the setup screen first."));
         }
-        final OperationResult<List<ProfileEntry>> entriesResult = listProfiles();
-        if (entriesResult.isFailure()) {
-            return OperationResult.failure(entriesResult.getError());
-        }
-        final Optional<UserFacingError> nameProblem = findNameProblem(trimmedName, entriesResult.getValue());
-        if (nameProblem.isPresent()) {
-            return OperationResult.failure(nameProblem.get());
-        }
-        return loadActiveProfile().flatMap(activeProfile -> {
-            final String id = createUnusedId(trimmedName);
-            final ServerSettings newSettings = activeProfile.settings().createSettingsForNewServer(
-                    instanceDirectory, trimmedName, pack.definition().getOfferedWorldTypes().getFirst());
-            final ServerProfile newProfile = new ServerProfile(
-                    id, trimmedName, getWorldFolderFor(id),
-                    BuiltInPackSource.isBuiltInPack(pack.definition())
-                            ? newSettings
-                            : newSettings.withPackDefaults(),
-                    Optional.of(pack));
-            return writeProfile(newProfile).map(ignoredWrite -> newProfile);
+        return checkName(name, Optional.empty()).map(checkedName -> {
+            final String id = createUnusedId(checkedName);
+            return new ServerProfile(id, checkedName, getWorldFolderFor(id), settings, Optional.of(pack));
         });
+    }
+
+    /**
+     * @param newProfile a server from {@link #prepareProfile}
+     * @return success once it is in the list, or a readable error; never throws
+     */
+    public OperationResult<Void> addProfile(final ServerProfile newProfile) {
+        return writeProfile(Objects.requireNonNull(newProfile, "newProfile"));
+    }
+
+    /**
+     * Changes what a server is called. Its folders keep their names.
+     *
+     * @param id      the server's folder name
+     * @param newName its new name
+     * @return the renamed server, or a readable error; never throws
+     */
+    public OperationResult<ServerProfile> renameProfile(final String id, final String newName) {
+        return checkName(newName, Optional.of(id)).flatMap(checkedName -> loadProfileById(id).flatMap(profile -> {
+            final ServerProfile renamedProfile = profile.withName(checkedName);
+            return writeProfile(renamedProfile).map(ignoredWrite -> renamedProfile);
+        }));
+    }
+
+    /**
+     * @param name  the name the owner typed
+     * @param ownId the server that is to have it, so its present name is allowed; empty for
+     *              a new one
+     * @return the name without spaces around it, or a readable error when it can't be used
+     */
+    public OperationResult<String> checkName(final String name, final Optional<String> ownId) {
+        final String trimmedName = Objects.requireNonNull(name, "name").trim();
+        return listProfiles().flatMap(entries -> findNameProblem(trimmedName, entries.stream()
+                .filter(entry -> ownId.filter(entry.id()::equals).isEmpty())
+                .toList())
+                .<OperationResult<String>>map(OperationResult::failure)
+                .orElseGet(() -> OperationResult.success(trimmedName)));
+    }
+
+    /**
+     * @param wantedName the name to use if it is free, e.g. the pack's
+     * @return that name, or the first free one of "name 2", "name 3" and so on
+     */
+    public String suggestName(final String wantedName) {
+        final String baseName = wantedName.substring(0, Math.min(wantedName.length(), LONGEST_NAME - 4)).trim();
+        final OperationResult<List<ProfileEntry>> entriesResult = listProfiles();
+        final List<String> usedNames = entriesResult.isSuccess()
+                ? entriesResult.getValue().stream().map(ProfileStoreService::getDisplayName).toList()
+                : List.of();
+        String candidateName = baseName;
+        for (int number = 2; usedNames.stream().anyMatch(candidateName::equalsIgnoreCase); number++) {
+            candidateName = baseName + " " + number;
+        }
+        return candidateName;
+    }
+
+    /**
+     * Forgets a server. Its world is not touched here: delete {@link #getServerFolder}
+     * first, so an interrupted deletion leaves a server that can be deleted again.
+     *
+     * @param id the server's folder name; the active one is refused
+     * @return success, or a readable error; never throws
+     */
+    public OperationResult<Void> deleteProfile(final String id) {
+        return requireInactive(id).flatMap(ignoredCheck -> {
+            final Path profileFile = getProfileFile(id);
+            try {
+                Files.deleteIfExists(profileFile);
+                try (Stream<Path> leftovers = Files.list(profileFile.getParent())) {
+                    if (leftovers.findAny().isEmpty()) {
+                        Files.delete(profileFile.getParent());
+                    }
+                }
+                return OperationResult.success(null);
+            } catch (final IOException | SecurityException deleteException) {
+                return OperationResult.failure(new UserFacingError(
+                        "The server could not be deleted",
+                        "ServerCraft could not delete " + profileFile.getParent() + ".",
+                        deleteException.toString(),
+                        "Check the permissions of the config folder, then try again."));
+            }
+        });
+    }
+
+    /**
+     * @param id a server's folder name
+     * @return success when it isn't the server Start starts, or a readable error
+     */
+    public OperationResult<Void> requireInactive(final String id) {
+        if (!ID_PATTERN.matcher(Objects.requireNonNull(id, "id")).matches()) {
+            return OperationResult.failure(new UserFacingError(
+                    "No such server", "There is no saved server called \"" + id + "\".", "", ""));
+        }
+        return readActiveProfileId().flatMap(activeId -> activeId.equals(id)
+                ? OperationResult.failure(new UserFacingError(
+                        "This server is the active one", "The active server can't be deleted.", "",
+                        "Switch to another server first."))
+                : OperationResult.success(null));
+    }
+
+    /**
+     * @param profile a saved server
+     * @return the folder that holds only this server's files, for deleting it
+     */
+    public Path getServerFolder(final ServerProfile profile) {
+        return profile.worldFolder().equals(FIRST_WORLD_FOLDER)
+                ? dataDirectory.resolve(FIRST_WORLD_FOLDER)
+                : dataDirectory.resolve(SERVERS_FOLDER_NAME).resolve(profile.id());
     }
 
     /**
@@ -439,7 +556,7 @@ public final class ProfileStoreService implements Service {
             return Optional.empty();
         }
         return Optional.of(new UserFacingError(
-                "The server could not be added", problem, "", "Choose another name, then try again."));
+                "That name can't be used", problem, "", "Choose another name, then try again."));
     }
 
     /**
