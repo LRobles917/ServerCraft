@@ -105,6 +105,24 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   - `server.json` (before #39) becomes the first profile the first time it is needed, and is
     then left alone for an older ServerCraft. `host.json` is written last, so an interrupted
     conversion runs again.
+- **Any CurseForge instance (decided in #41):** the pack is worked out once, when it is
+  chosen, and stored as `pack` in `profile.json`. Start uses only that, so it needs no
+  instance and a server never changes pack on its own.
+  - `ProfilePackService.ensurePack` fills it in for a server saved before #41;
+    `findInstanceChange` compares with the instance. The server screen shows the difference
+    and puts added mods on the server when asked; another pack version is only mentioned (#7).
+  - Saving Setup never touches the stored pack while the same instance is chosen. A server
+    whose world folder isn't empty refuses another pack.
+  - `InstanceReaderService` takes the loader from `baseModLoader.type`, checked against the
+    manifest, and the server files from `serverPackFileId`, then `alternateFileId`. Only
+    enabled mods count (CurseForge category class 6), so shaders and resource packs never get
+    asked about. A pack without server files is refused until #43.
+  - Every pack but the built-in one starts from its own `server.properties`: difficulty, view
+    distance and `WorldType.FROM_PACK` are left out of `compose.yaml` while empty.
+  - `InstanceFinderService` lists the instances from the CurseForge app's `storage.json`.
+    That file also holds the sign-in: read only `minecraftRoot`, never log the rest. Its
+    Windows and macOS places are untested (#11).
+  - `CURSEFORGE_FILES` also downloads mods CurseForge gives no download link for.
 - **Java version (#40):** `JavaVersionService` asks Mojang's version list once, when a pack is
   chosen; the answer picks the image tag (`java8` to `java25`) and is kept in the definition.
 - **World type names (#40):** Minecraft 1.19 renamed `default` to `minecraft:normal` and
@@ -193,10 +211,10 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
 - Pack 4.0.3: CurseForge project `1503412`, file `10203019`. Forge `40.3.11`, Minecraft
   `1.18.2`, so the server needs Java 17 (the container provides it).
 - `minecraftinstance.json` (installed mods, loader) and `manifest.json` (the pack's 162 mods)
-  are the inputs. Five mods were added on top of the pack: Carry On and Armor Auto Swap
+  are the inputs. Five add-ons were put on top of the pack: Carry On and Armor Auto Swap
   (both sides: Forge refuses the login if the server lacks Armor Auto Swap, as found in
   #1), Automatic Tool Swap and JJElytraSwap (client-only), and the Solas shaderpack
-  (client-only).
+  (left out by its category).
 - `scripts/` (42 CraftTweaker `.zs` files in 4.0.3) must be on the server and identical
   to the clients'. The server-files zip includes it. CurseForge profile codes drop it, so
   never rely on one to give a client its scripts.

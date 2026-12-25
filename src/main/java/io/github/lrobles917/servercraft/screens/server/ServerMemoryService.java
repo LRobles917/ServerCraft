@@ -14,7 +14,6 @@ import io.github.lrobles917.servercraft.profile.ServerProfile;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.MemoryConcern;
-import io.github.lrobles917.servercraft.settings.MemoryGuidance;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 
 /**
@@ -26,23 +25,19 @@ public final class ServerMemoryService implements Service {
 
     private final ProfileStoreService profileStore;
     private final MemoryAllocationService memoryService;
-    private final MemoryGuidance memoryGuidance;
     private final Map<String, String> environment;
 
     /**
      * @param profileStore   the saved servers; the choice is saved in the active one
      * @param memoryService  the RAM rules
-     * @param memoryGuidance how much RAM the server's pack wants
      * @param environment    the process environment, for {@code SERVERCRAFT_MEMORY}
      */
     public ServerMemoryService(
             final ProfileStoreService profileStore,
             final MemoryAllocationService memoryService,
-            final MemoryGuidance memoryGuidance,
             final Map<String, String> environment) {
         this.profileStore = Objects.requireNonNull(profileStore, "profileStore");
         this.memoryService = Objects.requireNonNull(memoryService, "memoryService");
-        this.memoryGuidance = Objects.requireNonNull(memoryGuidance, "memoryGuidance");
         this.environment = Map.copyOf(Objects.requireNonNull(environment, "environment"));
     }
 
@@ -50,13 +45,13 @@ public final class ServerMemoryService implements Service {
      * @return what the control should show now, or a readable error; never throws
      */
     public OperationResult<MemoryControlState> loadMemoryControlState() {
-        final OperationResult<ServerSettings> settingsResult =
-                profileStore.loadActiveProfile().map(ServerProfile::settings);
-        if (settingsResult.isFailure()) {
-            return OperationResult.failure(settingsResult.getError());
+        final OperationResult<ServerProfile> profileResult = profileStore.loadActiveProfile();
+        if (profileResult.isFailure()) {
+            return OperationResult.failure(profileResult.getError());
         }
         final OperationResult<MemoryAllocation> memoryResult = memoryService.resolveMemoryAllocation(
-                settingsResult.getValue().memoryGigabytes(), environment, OptionalInt.empty(), memoryGuidance);
+                profileResult.getValue().settings().memoryGigabytes(), environment, OptionalInt.empty(),
+                profileResult.getValue().getPackDefinition().memoryGuidance());
         if (memoryResult.isFailure()) {
             return OperationResult.failure(memoryResult.getError());
         }
@@ -73,7 +68,12 @@ public final class ServerMemoryService implements Service {
      * @return the warnings for it on this machine now, ready to show; empty when fine
      */
     public List<String> findConcernMessages(final int gigabytes) {
-        return memoryService.findMemoryConcerns(gigabytes, memoryGuidance).stream()
+        final OperationResult<ServerProfile> profileResult = profileStore.loadActiveProfile();
+        if (profileResult.isFailure()) {
+            return List.of();
+        }
+        return memoryService.findMemoryConcerns(
+                gigabytes, profileResult.getValue().getPackDefinition().memoryGuidance()).stream()
                 .map(MemoryConcern::message)
                 .toList();
     }

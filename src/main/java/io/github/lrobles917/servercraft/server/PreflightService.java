@@ -16,8 +16,6 @@ import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.pack.PackDefinition;
-import io.github.lrobles917.servercraft.pack.PackResolutionService;
-import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.pack.ServerFiles;
 import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
 import io.github.lrobles917.servercraft.runtime.RuntimeDetection;
@@ -42,67 +40,56 @@ public final class PreflightService implements Service {
     private final ContainerRuntimeService runtimeService;
     private final EnvFileService envFileService;
     private final MemoryAllocationService memoryService;
-    private final PackResolutionService packResolutionService;
 
     /**
      * @param runtimeService        finds the container runtime
      * @param envFileService        reads the stored API key
      * @param memoryService         the RAM rules from #10
-     * @param packResolutionService resolves the pack, whose server-files zip is checked
      */
     public PreflightService(
             final ContainerRuntimeService runtimeService,
             final EnvFileService envFileService,
-            final MemoryAllocationService memoryService,
-            final PackResolutionService packResolutionService) {
+            final MemoryAllocationService memoryService) {
         this.runtimeService = Objects.requireNonNull(runtimeService, "runtimeService");
         this.envFileService = Objects.requireNonNull(envFileService, "envFileService");
         this.memoryService = Objects.requireNonNull(memoryService, "memoryService");
-        this.packResolutionService = Objects.requireNonNull(
-                packResolutionService, "packResolutionService");
     }
 
     /**
      * @param settings  the settings Start would run with
+     * @param pack      the pack stored with the server, whose server-files zip is checked
      * @param hostPaths where the generated server's files live
      * @return every finding, with Startable meaning no blocker; never throws
      */
     public OperationResult<PreflightReport> runPreflight(
-            final ServerSettings settings, final HostPaths hostPaths) {
-        return runPreflight(settings, hostPaths, OptionalInt.empty());
+            final ServerSettings settings, final PackDefinition pack, final HostPaths hostPaths) {
+        return runPreflight(settings, pack, hostPaths, OptionalInt.empty());
     }
 
     /**
      * @param settings            the settings Start will use
+     * @param pack                the pack stored with the server
      * @param hostPaths           where the server's files live
      * @param memoryFlagGigabytes a headless start's {@code --memory} flag, when given
      * @return the report: blocking issues stop Start, warnings ask first; never throws
      */
     public OperationResult<PreflightReport> runPreflight(
             final ServerSettings settings,
+            final PackDefinition pack,
             final HostPaths hostPaths,
             final OptionalInt memoryFlagGigabytes) {
         Objects.requireNonNull(settings, "settings");
+        Objects.requireNonNull(pack, "pack");
         Objects.requireNonNull(hostPaths, "hostPaths");
         Objects.requireNonNull(memoryFlagGigabytes, "memoryFlagGigabytes");
         final List<PreflightIssue> issues = new ArrayList<>();
         checkRuntime(issues);
         checkComposeFile(hostPaths, issues);
         checkApiKey(hostPaths, issues);
-        final OperationResult<ResolvedPack> packResult =
-                packResolutionService.resolvePack(settings.instanceDirectory());
-        if (packResult.isFailure()) {
-            issues.add(new PreflightIssue(
-                    PreflightSeverity.BLOCKING,
-                    "The pack could not be resolved: " + packResult.getError().getErrorMessage(),
-                    packResult.getError().getSuggestedAction()));
-        } else {
-            final PackDefinition definition = packResult.getValue().definition();
-            checkServerFilesZip(definition.serverFiles(), hostPaths, issues);
-            checkMemory(settings, memoryFlagGigabytes, definition.memoryGuidance(), issues);
-            if (definition.hasVoiceChat()) {
-                checkVoicePort(settings, issues);
-            }
+        checkServerFilesZip(pack.serverFiles(), hostPaths, issues);
+        checkMemory(settings, memoryFlagGigabytes, pack.memoryGuidance(), issues);
+        if (pack.hasVoiceChat()) {
+            checkVoicePort(settings, issues);
         }
         checkGamePort(settings, issues);
         return OperationResult.success(new PreflightReport(issues));

@@ -20,6 +20,7 @@ import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.profile.ProfileEntry;
+import io.github.lrobles917.servercraft.profile.ProfilePackService;
 import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.profile.ServerProfile;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
@@ -178,8 +179,8 @@ public final class HeadlessMain {
             final HeadlessInvocation invocation,
             final PrintStream output) {
         final OptionalInt memoryFlagGigabytes = invocation.memoryFlagGigabytes();
-        final PackResolutionService packResolutionService =
-                PackResolutionService.createForConfigDirectory(appPaths.getConfigDirectory());
+        final ProfilePackService profilePackService = new ProfilePackService(
+                profileStore, PackResolutionService.createForConfigDirectory(appPaths.getConfigDirectory()));
         if (invocation.profileName().isPresent()) {
             final OperationResult<ServerProfile> switchResult = new ProfileSwitchService(
                     profileStore,
@@ -187,7 +188,7 @@ public final class HeadlessMain {
                             .flatMap(ContainerCommandService::isContainerRunning),
                     new ComposeWriterService(isLinux()),
                     MemoryAllocationService.createForThisComputer(commandRunner),
-                    packResolutionService,
+                    profilePackService,
                     System.getenv())
                     .switchToProfile(invocation.profileName().get());
             if (switchResult.isFailure()) {
@@ -200,8 +201,6 @@ public final class HeadlessMain {
             printError(output, profileResult.getError());
             return 1;
         }
-        final ServerSettings settings = profileResult.getValue().settings();
-        final HostPaths hostPaths = profileStore.getHostPaths(profileResult.getValue());
         output.println("server: " + profileResult.getValue().name());
         final OperationResult<ContainerCommandService> runningCheckCommands =
                 containerCommands(composeFile, commandRunner);
@@ -213,12 +212,21 @@ public final class HeadlessMain {
                 return 0;
             }
         }
+        final OperationResult<ServerProfile> readyResult = profilePackService.ensurePack(profileResult.getValue());
+        if (readyResult.isFailure()) {
+            printError(output, readyResult.getError());
+            return 1;
+        }
+        final ServerProfile activeProfile = readyResult.getValue();
+        final ServerSettings settings = activeProfile.settings();
+        final ResolvedPack resolvedPack = activeProfile.pack().orElseThrow();
+        final PackDefinition pack = resolvedPack.definition();
+        final HostPaths hostPaths = profileStore.getHostPaths(activeProfile);
         final OperationResult<PreflightReport> preflightResult = new PreflightService(
                 new ContainerRuntimeService(commandRunner),
                 new EnvFileService(),
-                MemoryAllocationService.createForThisComputer(commandRunner),
-                packResolutionService)
-                .runPreflight(settings, hostPaths, memoryFlagGigabytes);
+                MemoryAllocationService.createForThisComputer(commandRunner))
+                .runPreflight(settings, pack, hostPaths, memoryFlagGigabytes);
         if (preflightResult.isFailure()) {
             printError(output, preflightResult.getError());
             return 1;
@@ -242,20 +250,15 @@ public final class HeadlessMain {
             printError(output, commandsResult.getError());
             return 1;
         }
-        final OperationResult<ResolvedPack> packResult =
-                packResolutionService.resolvePack(settings.instanceDirectory());
-        if (packResult.isFailure()) {
-            printError(output, packResult.getError());
-            return 1;
-        }
-        final PackDefinition pack = packResult.getValue().definition();
+        profilePackService.findInstanceChange(activeProfile).ifPresent(change -> output.println(
+                "note: " + change.describe(resolvedPack)
+                        + (change.canApply() ? " Apply it in the window, before the next start." : "")));
         final OperationResult<MemoryAllocation> memoryResult = new StartPreparationService(
                 hostPaths,
                 new ComposeWriterService(isLinux()),
                 MemoryAllocationService.createForThisComputer(commandRunner),
-                packResolutionService,
                 System.getenv())
-                .prepareComposeFile(settings, memoryFlagGigabytes);
+                .prepareComposeFile(settings, resolvedPack, memoryFlagGigabytes);
         if (memoryResult.isFailure()) {
             printError(output, memoryResult.getError());
             return 1;

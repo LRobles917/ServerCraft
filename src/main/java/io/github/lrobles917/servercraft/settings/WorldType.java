@@ -32,6 +32,13 @@ public record WorldType(
             "sky_vaults", "the_vault:sky_vaults", "the_vault:sky_vaults", "Sky Vaults", "The pack's skyblock world");
 
     /**
+     * Whatever the pack's own server.properties says (#41). The container isn't told a type,
+     * so without one in the pack the world is a normal one.
+     */
+    public static final WorldType FROM_PACK = new WorldType(
+            "pack", "", "", "The pack's own", "What the pack's author chose");
+
+    /**
      * The standard overworld.
      */
     public static final WorldType NORMAL = new WorldType(
@@ -81,7 +88,8 @@ public record WorldType(
      * anyway, logs a warning and makes a normal world, so the name has to match the version.
      *
      * @param minecraftVersion the version the server runs, e.g. "1.18.2"
-     * @return the value for the container's {@code LEVEL_TYPE} on that version
+     * @return the value for the container's {@code LEVEL_TYPE} on that version; blank for
+     *         {@link #FROM_PACK}, which leaves it out
      */
     public String getLevelTypeFor(final String minecraftVersion) {
         final Matcher versionMatcher = MINECRAFT_1_VERSION_PATTERN.matcher(minecraftVersion);
@@ -96,7 +104,7 @@ public record WorldType(
      *         {@code mod:type}
      */
     public static Optional<WorldType> parse(final String settingsName) {
-        return Stream.concat(Stream.of(SKY_VAULTS), getCommonTypes().stream())
+        return Stream.concat(Stream.of(SKY_VAULTS, FROM_PACK), getCommonTypes().stream())
                 .filter(knownType -> knownType.settingsName().equals(settingsName))
                 .findFirst()
                 .or(() -> TYPE_ID_PATTERN.matcher(settingsName).matches()

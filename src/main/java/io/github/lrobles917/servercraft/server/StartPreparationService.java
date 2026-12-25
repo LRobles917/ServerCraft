@@ -9,7 +9,6 @@ import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.compose.PlayitKeyFileService;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
-import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
@@ -27,7 +26,6 @@ public final class StartPreparationService implements Service {
     private final HostPaths hostPaths;
     private final ComposeWriterService composeWriterService;
     private final MemoryAllocationService memoryService;
-    private final PackResolutionService packResolutionService;
     private final Map<String, String> environment;
     private final PlayitKeyFileService playitKeyFileService = new PlayitKeyFileService();
 
@@ -35,41 +33,31 @@ public final class StartPreparationService implements Service {
      * @param hostPaths             where the server's files live
      * @param composeWriterService  writes the compose file (per-OS mount options)
      * @param memoryService         the RAM rules
-     * @param packResolutionService the pack for this machine
      * @param environment           the process environment, for {@code SERVERCRAFT_MEMORY}
      */
     public StartPreparationService(
             final HostPaths hostPaths,
             final ComposeWriterService composeWriterService,
             final MemoryAllocationService memoryService,
-            final PackResolutionService packResolutionService,
             final Map<String, String> environment) {
         this.hostPaths = Objects.requireNonNull(hostPaths, "hostPaths");
         this.composeWriterService = Objects.requireNonNull(composeWriterService, "composeWriterService");
         this.memoryService = Objects.requireNonNull(memoryService, "memoryService");
-        this.packResolutionService = Objects.requireNonNull(packResolutionService, "packResolutionService");
         this.environment = Map.copyOf(Objects.requireNonNull(environment, "environment"));
     }
 
     /**
      * @param settings            the saved settings
+     * @param pack                the pack stored with the server
      * @param memoryFlagGigabytes a headless start's {@code --memory} flag, when given
      * @return the heap the container will run with and why, after compose.yaml has been
      *         rewritten with it; or a readable error; never throws
      */
     public OperationResult<MemoryAllocation> prepareComposeFile(
-            final ServerSettings settings, final OptionalInt memoryFlagGigabytes) {
+            final ServerSettings settings, final ResolvedPack pack, final OptionalInt memoryFlagGigabytes) {
         Objects.requireNonNull(settings, "settings");
+        Objects.requireNonNull(pack, "pack");
         Objects.requireNonNull(memoryFlagGigabytes, "memoryFlagGigabytes");
-        final OperationResult<ResolvedPack> packResult =
-                packResolutionService.resolvePack(settings.instanceDirectory());
-        if (packResult.isFailure()) {
-            return OperationResult.failure(packResult.getError());
-        }
-        final ResolvedPack pack = packResult.getValue();
-        if (!pack.unknownMods().isEmpty()) {
-            return OperationResult.failure(PackResolutionService.createUnknownModsError(pack.unknownMods()));
-        }
         final OperationResult<MemoryAllocation> memoryResult = memoryService.resolveMemoryAllocation(
                 settings.memoryGigabytes(), environment, memoryFlagGigabytes, pack.definition().memoryGuidance());
         if (memoryResult.isFailure()) {

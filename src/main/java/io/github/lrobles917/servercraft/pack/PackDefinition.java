@@ -56,10 +56,12 @@ public record PackDefinition(
     }
 
     /**
-     * @return the world types to choose from: the pack's own first, then the ones every
-     *         Minecraft server has
+     * @return the world types to choose from, the suggested one first: the pack's own when
+     *         ServerCraft knows them, otherwise whatever the pack's server.properties says;
+     *         then the ones every Minecraft server has
      */
     public List<WorldType> getOfferedWorldTypes() {
-        return Stream.concat(ownWorldTypes.stream(), WorldType.getCommonTypes().stream()).toList();
+        final List<WorldType> packWorldTypes = ownWorldTypes.isEmpty() ? List.of(WorldType.FROM_PACK) : ownWorldTypes;
+        return Stream.concat(packWorldTypes.stream(), WorldType.getCommonTypes().stream()).toList();
     }
 }

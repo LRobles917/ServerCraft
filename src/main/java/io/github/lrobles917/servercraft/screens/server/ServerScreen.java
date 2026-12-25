@@ -21,10 +21,10 @@ import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Screen;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.download.CurseForgeFileService;
-import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.profile.ProfilePackService;
 import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.profile.ServerProfile;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
@@ -109,7 +109,8 @@ public final class ServerScreen extends Screen {
     private final PlayitKeyFileService playitKeyFileService = new PlayitKeyFileService();
     private final ProfileStoreService profileStore;
     private final MemoryControl memoryControl;
-    private final PackResolutionService packResolutionService;
+    private final InstanceChangeControl instanceChangeControl;
+    private final ProfilePackService profilePackService;
     private final BootStartService bootStartService;
     private final CheckBox bootStartCheckBox;
 
@@ -157,13 +158,16 @@ public final class ServerScreen extends Screen {
         this.themeSwitcher = themeSwitcher;
         this.profileStore = new ProfileStoreService(appPaths);
         this.memoryControl = new MemoryControl(
-                new ServerMemoryService(
-                        profileStore, memoryService,
-                        BuiltInPackSource.getPackDefinition().memoryGuidance(), System.getenv()),
+                new ServerMemoryService(profileStore, memoryService, System.getenv()),
                 backgroundTaskRunner,
                 errorReporter);
-        this.packResolutionService =
-                PackResolutionService.createForConfigDirectory(appPaths.getConfigDirectory());
+        this.profilePackService = new ProfilePackService(
+                profileStore, PackResolutionService.createForConfigDirectory(appPaths.getConfigDirectory()));
+        this.instanceChangeControl = new InstanceChangeControl(
+                new InstanceChangeService(profileStore, appPaths.getConfigDirectory()),
+                backgroundTaskRunner,
+                errorReporter,
+                this::appendToLog);
         this.bootStartService = BootStartService.forCurrentSystem(appPaths.getLogDirectory(), commandRunner);
         this.bootStartCheckBox = new CheckBox(bootStartService.getPlatform().getSwitchLabel());
     }
@@ -218,7 +222,8 @@ public final class ServerScreen extends Screen {
         tunnelStateLabel.setVisible(false);
         final HBox shareRow = new HBox(8, shareHeading, shareAddressLabel, copyAddressButton, tunnelStateLabel);
         shareRow.getStyleClass().add("server-row");
-        final VBox serverCard = createCard("SERVER", controlRow, statusRow, shareRow);
+        final VBox serverCard = createCard(
+                "SERVER", controlRow, statusRow, shareRow, instanceChangeControl.getRootNode());
 
         final VBox memoryCard = createCard("SERVER RAM", memoryControl.getRootNode());
 
@@ -262,6 +267,7 @@ public final class ServerScreen extends Screen {
         lastSeenState = ServerRuntimeState.STOPPED;
         refreshShareAddress();
         refreshBootStartState();
+        instanceChangeControl.refresh();
         refreshRuntime();
     }
 
@@ -519,10 +525,10 @@ public final class ServerScreen extends Screen {
 
     private void startServer(final ActionEvent ignoredEvent) {
         setStartInProgress(true);
+        instanceChangeControl.refresh();
         final Optional<Integer> pendingMemoryChoice = memoryControl.takePendingChoice();
-        final ServerMemoryService memoryChoiceService = new ServerMemoryService(
-                profileStore, memoryService,
-                BuiltInPackSource.getPackDefinition().memoryGuidance(), System.getenv());
+        final ServerMemoryService memoryChoiceService =
+                new ServerMemoryService(profileStore, memoryService, System.getenv());
         backgroundTaskRunner.runInBackground(() -> {
             if (pendingMemoryChoice.isPresent()) {
                 final OperationResult<Void> saveResult = memoryChoiceService.saveMemoryChoice(pendingMemoryChoice);
@@ -532,13 +538,15 @@ public final class ServerScreen extends Screen {
             }
             // Read once here and carried through, so the check, the files and the start are all
             // the same server's.
-            final OperationResult<ServerProfile> profileResult = profileStore.loadActiveProfile();
+            final OperationResult<ServerProfile> profileResult =
+                    profileStore.loadActiveProfile().flatMap(profilePackService::ensurePack);
             if (profileResult.isFailure()) {
                 return OperationResult.failure(profileResult.getError());
             }
             final ServerProfile activeProfile = profileResult.getValue();
-            return new PreflightService(runtimeService, envFileService, memoryService, packResolutionService)
-                    .runPreflight(activeProfile.settings(), profileStore.getHostPaths(activeProfile))
+            return new PreflightService(runtimeService, envFileService, memoryService)
+                    .runPreflight(activeProfile.settings(), activeProfile.getPackDefinition(),
+                            profileStore.getHostPaths(activeProfile))
                     .map(preflightReport -> new StartCheck(activeProfile, preflightReport));
         }, startCheckResult -> {
             if (startCheckResult.isFailure()) {
@@ -590,6 +598,7 @@ public final class ServerScreen extends Screen {
 
     private void proceedToStart(final ServerProfile profile) {
         final ServerSettings settings = profile.settings();
+        final ResolvedPack pack = profile.pack().orElseThrow();
         final HostPaths hostPaths = profileStore.getHostPaths(profile);
         final String runtimeBinary = composeCommand.isEmpty() ? "" : composeCommand.getFirst();
         backgroundTaskRunner.runInBackground(() -> {
@@ -598,14 +607,8 @@ public final class ServerScreen extends Screen {
             if (keyResult.isFailure()) {
                 return OperationResult.failure(keyResult.getError());
             }
-            final OperationResult<ResolvedPack> packResult =
-                    packResolutionService.resolvePack(settings.instanceDirectory());
-            if (packResult.isFailure()) {
-                return OperationResult.failure(packResult.getError());
-            }
             final OperationResult<Path> zipResult = new CurseForgeFileService(keyResult.getValue())
-                    .ensureServerFilesZip(
-                            packResult.getValue().definition(), hostPaths.serverCacheDirectory());
+                    .ensureServerFilesZip(pack.definition(), hostPaths.serverCacheDirectory());
             if (zipResult.isFailure()) {
                 return OperationResult.failure(zipResult.getError());
             }
@@ -616,9 +619,8 @@ public final class ServerScreen extends Screen {
                 return OperationResult.failure(unpackResult.getError());
             }
             final OperationResult<MemoryAllocation> memoryResult = new StartPreparationService(
-                    hostPaths, new ComposeWriterService(isLinux()), memoryService,
-                    packResolutionService, System.getenv())
-                    .prepareComposeFile(settings, OptionalInt.empty());
+                    hostPaths, new ComposeWriterService(isLinux()), memoryService, System.getenv())
+                    .prepareComposeFile(settings, pack, OptionalInt.empty());
             if (memoryResult.isFailure()) {
                 return OperationResult.failure(memoryResult.getError());
             }
@@ -627,7 +629,7 @@ public final class ServerScreen extends Screen {
             final OperationResult<String> voiceResult = new VoiceChatAddressService(
                     hostPaths, HostNameResolver.createSystemResolver(), commandRunner, runtimeBinary)
                     .applyVoiceTunnelAddress(
-                            packResult.getValue().definition().hasVoiceChat(),
+                            pack.definition().hasVoiceChat(),
                             settings.tunnelAddresses().voiceAddress());
             final String voiceNote = voiceResult.isSuccess()
                     ? voiceResult.getValue()

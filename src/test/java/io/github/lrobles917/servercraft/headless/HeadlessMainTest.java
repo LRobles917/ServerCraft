@@ -13,9 +13,12 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.UserFacingError;
+import io.github.lrobles917.servercraft.pack.ModClassificationService;
+import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.runtime.CommandOutput;
@@ -167,7 +170,9 @@ class HeadlessMainTest {
         assertEquals(0, runCapturing("profiles", emptyOutput));
         assertTrue(emptyOutput.toString().contains("no saved servers yet"));
         assertTrue(profileStore.saveActiveSettings(ServerSettings.defaultSettings()).isSuccess());
-        assertTrue(profileStore.createProfile("Second world").isSuccess());
+        assertTrue(profileStore.createProfile("Second world",
+                new PackResolutionService(new ModClassificationService()).resolvePack(Optional.empty()).getValue(),
+                Optional.empty()).isSuccess());
         final StringBuilder output = new StringBuilder();
 
         assertEquals(0, runCapturing("profiles", output));
@@ -181,7 +186,9 @@ class HeadlessMainTest {
         final ProfileStoreService profileStore = new ProfileStoreService(appPaths());
         assertTrue(profileStore.saveActiveSettings(ServerSettings.defaultSettings()).isSuccess());
         final String firstId = profileStore.readActiveProfileId().getValue();
-        assertTrue(profileStore.createProfile("Second world").isSuccess());
+        assertTrue(profileStore.createProfile("Second world",
+                new PackResolutionService(new ModClassificationService()).resolvePack(Optional.empty()).getValue(),
+                Optional.empty()).isSuccess());
         answersByCommand.put("podman --version", new CommandOutput(0, "podman version 6.2.1"));
         answersByCommand.put("podman inspect --format {{.State.Running}} servercraft",
                 new CommandOutput(0, "true"));

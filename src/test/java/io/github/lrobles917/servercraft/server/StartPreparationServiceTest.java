@@ -18,6 +18,7 @@ import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
+import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.MemorySource;
@@ -35,10 +36,13 @@ class StartPreparationServiceTest {
     /** 11.2 GB free: the suggestion is 8 GB. */
     private static final String MEMINFO_11_GB_FREE = "MemAvailable:   11739612 kB\n";
 
+    private static final ResolvedPack BUILT_IN_PACK =
+            new PackResolutionService(new ModClassificationService()).resolvePack(Optional.empty()).getValue();
+
     private static ServerSettings settingsWithMemory(final Optional<Integer> memoryGigabytes) {
         return new ServerSettings(
                 Optional.empty(), memoryGigabytes, WorldType.SKY_VAULTS, 25565, 24454,
-                "Our vault server", List.of("SneakyHelix"), List.of(), "normal", 10);
+                "Our vault server", List.of("SneakyHelix"), List.of(), Optional.of("normal"), Optional.of(10));
     }
 
     private static StartPreparationService preparationAt(
@@ -47,7 +51,6 @@ class StartPreparationServiceTest {
                 new HostPaths(dataDirectory, cacheDirectory, dataDirectory.resolve("data")),
                 new ComposeWriterService(true),
                 new MemoryAllocationService(() -> MEMINFO_11_GB_FREE, OptionalLong::empty),
-                new PackResolutionService(new ModClassificationService()),
                 environment);
     }
 
@@ -55,7 +58,7 @@ class StartPreparationServiceTest {
     void autoMemoryIsSuggestedFromFreeRamAndWrittenToCompose(
             @TempDir final Path dataDirectory, @TempDir final Path cacheDirectory) throws IOException {
         final OperationResult<MemoryAllocation> prepareResult = preparationAt(dataDirectory, cacheDirectory, Map.of())
-                .prepareComposeFile(settingsWithMemory(Optional.empty()), OptionalInt.empty());
+                .prepareComposeFile(settingsWithMemory(Optional.empty()), BUILT_IN_PACK, OptionalInt.empty());
 
         assertTrue(prepareResult.isSuccess(), () -> prepareResult.isFailure()
                 ? prepareResult.getError().toString() : "unexpected failure");
@@ -70,11 +73,13 @@ class StartPreparationServiceTest {
     void theTunnelAgentRunsExactlyWhenAPlayitKeyIsStored(
             @TempDir final Path dataDirectory, @TempDir final Path cacheDirectory) throws IOException {
         final StartPreparationService preparation = preparationAt(dataDirectory, cacheDirectory, Map.of());
-        assertTrue(preparation.prepareComposeFile(settingsWithMemory(Optional.of(8)), OptionalInt.empty()).isSuccess());
+        assertTrue(preparation.prepareComposeFile(settingsWithMemory(Optional.of(8)), BUILT_IN_PACK, OptionalInt.empty())
+                .isSuccess());
         assertFalse(Files.readString(dataDirectory.resolve("compose.yaml")).contains("playit"));
 
         Files.writeString(dataDirectory.resolve("playit-secret-key"), "0123456789abcdef".repeat(4));
-        assertTrue(preparation.prepareComposeFile(settingsWithMemory(Optional.of(8)), OptionalInt.empty()).isSuccess());
+        assertTrue(preparation.prepareComposeFile(settingsWithMemory(Optional.of(8)), BUILT_IN_PACK, OptionalInt.empty())
+                .isSuccess());
 
         assertTrue(Files.readString(dataDirectory.resolve("compose.yaml")).contains("  playit:\n"));
     }
@@ -84,7 +89,7 @@ class StartPreparationServiceTest {
             throws IOException {
         final OperationResult<MemoryAllocation> prepareResult =
                 preparationAt(dataDirectory, cacheDirectory, Map.of("SERVERCRAFT_MEMORY", "7G"))
-                        .prepareComposeFile(settingsWithMemory(Optional.of(6)), OptionalInt.of(9));
+                        .prepareComposeFile(settingsWithMemory(Optional.of(6)), BUILT_IN_PACK, OptionalInt.of(9));
 
         assertTrue(prepareResult.isSuccess());
         assertEquals(new MemoryAllocation(9, "set by --memory", MemorySource.COMMAND_LINE), prepareResult.getValue());
@@ -95,7 +100,7 @@ class StartPreparationServiceTest {
     void aChosenAmountIsUsedWhenNothingOverridesIt(
             @TempDir final Path dataDirectory, @TempDir final Path cacheDirectory) throws IOException {
         final OperationResult<MemoryAllocation> prepareResult = preparationAt(dataDirectory, cacheDirectory, Map.of())
-                .prepareComposeFile(settingsWithMemory(Optional.of(10)), OptionalInt.empty());
+                .prepareComposeFile(settingsWithMemory(Optional.of(10)), BUILT_IN_PACK, OptionalInt.empty());
 
         assertTrue(prepareResult.isSuccess());
         assertEquals(MemorySource.SETTINGS, prepareResult.getValue().source());

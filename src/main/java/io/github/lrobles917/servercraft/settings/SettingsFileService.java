@@ -98,10 +98,10 @@ public final class SettingsFileService implements Service {
         if (settings.gamePort() == settings.voicePort()) {
             return Optional.of("gamePort and voicePort must differ");
         }
-        if (settings.viewDistance() < 2 || settings.viewDistance() > 32) {
+        if (settings.viewDistance().filter(distance -> distance < 2 || distance > 32).isPresent()) {
             return Optional.of("viewDistance must be between 2 and 32 chunks");
         }
-        if (!DIFFICULTIES.contains(settings.difficulty())) {
+        if (settings.difficulty().filter(difficulty -> !DIFFICULTIES.contains(difficulty)).isPresent()) {
             return Optional.of("difficulty must be one of " + DIFFICULTIES);
         }
         if (settings.motd().isBlank()) {
@@ -153,7 +153,7 @@ public final class SettingsFileService implements Service {
                     optionalString(rootObject, "worldType").flatMap(WorldType::parse);
             if (worldType.isEmpty()) {
                 return OperationResult.failure(invalidSettingsError(
-                        "worldType must be sky_vaults, normal, flat, large_biomes, amplified"
+                        "worldType must be pack, sky_vaults, normal, flat, large_biomes, amplified"
                                 + " or a world type ID like mod:type", fileDescription));
             }
             final ServerSettings settings = new ServerSettings(
@@ -165,8 +165,8 @@ public final class SettingsFileService implements Service {
                     requireString(rootObject, "motd"),
                     requireStringList(rootObject, "whitelistedPlayers"),
                     requireStringList(rootObject, "operators"),
-                    requireString(rootObject, "difficulty"),
-                    requireInt(rootObject, "viewDistance"),
+                    optionalString(rootObject, "difficulty"),
+                    optionalInt(rootObject, "viewDistance"),
                     // Absent in files from before #8: no tunnel, which is what they meant.
                     new TunnelAddresses(
                             optionalString(rootObject, "gameTunnelAddress"),
@@ -195,8 +195,12 @@ public final class SettingsFileService implements Service {
         members.put("motd", new JsonString(settings.motd()));
         members.put("whitelistedPlayers", stringListToJson(settings.whitelistedPlayers()));
         members.put("operators", stringListToJson(settings.operators()));
-        members.put("difficulty", new JsonString(settings.difficulty()));
-        members.put("viewDistance", new JsonNumber(String.valueOf(settings.viewDistance())));
+        members.put("difficulty", settings.difficulty()
+                .<JsonValue>map(JsonString::new)
+                .orElse(new JsonNull()));
+        members.put("viewDistance", settings.viewDistance()
+                .<JsonValue>map(distance -> new JsonNumber(String.valueOf(distance)))
+                .orElse(new JsonNull()));
         members.put("gameTunnelAddress", settings.tunnelAddresses().gameAddress()
                 .<JsonValue>map(JsonString::new)
                 .orElse(new JsonNull()));

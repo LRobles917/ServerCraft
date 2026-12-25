@@ -8,33 +8,37 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.json.JsonArray;
+import io.github.lrobles917.servercraft.json.JsonBoolean;
 import io.github.lrobles917.servercraft.json.JsonNumber;
 import io.github.lrobles917.servercraft.json.JsonObject;
 import io.github.lrobles917.servercraft.json.JsonParser;
 import io.github.lrobles917.servercraft.json.JsonString;
 import io.github.lrobles917.servercraft.json.JsonSyntaxException;
 import io.github.lrobles917.servercraft.json.JsonValue;
+import io.github.lrobles917.servercraft.pack.ModLoader;
 import io.github.lrobles917.servercraft.pack.ModReference;
 
 /**
- * Reads the owner's CurseForge instance — the optional, owner-only way to pick up mods
- * added on top of the pack. A friend's machine has no instance and needs none: the
- * built-in pack is the default ({@code BuiltInPackSource}). This service
- * only ever reads the instance; it never writes to it.
+ * Reads a CurseForge instance: any modpack installed with the CurseForge app, or a profile
+ * the owner put together there. It only ever reads the instance; it never writes to it.
  *
  * <p>Sources: {@code minecraftinstance.json} for the pack IDs, the mod loader, the
- * official server-files file ID ({@code installedModpack.installedFile.alternateFileId})
- * and the installed addons; {@code manifest.json} for the pack's name, version and the
- * 162 mod files that belong to the pack. The added mods are the installed addons whose
- * project ID is not in the manifest.
+ * official server-files file ID and the installed addons; {@code manifest.json} for the
+ * pack's name, version and the mod files that belong to the pack. A profile the owner put
+ * together has no {@code manifest.json}, but CurseForge keeps the same content inside
+ * {@code minecraftinstance.json}. The added mods are the installed mods whose project ID
+ * is not in the manifest.
  */
 public final class InstanceReaderService implements Service {
 
@@ -47,6 +51,12 @@ public final class InstanceReaderService implements Service {
      * The pack's manifest, listing the files that belong to the pack itself.
      */
     static final String MANIFEST_FILE_NAME = "manifest.json";
+
+    /** The number CurseForge has for its Mods category. */
+    private static final int MODS_CATEGORY_CLASS = 6;
+
+    /** Simple Voice Chat's CurseForge project ID. It needs its own UDP port. */
+    private static final int SIMPLE_VOICE_CHAT_PROJECT_ID = 416089;
 
     private final Path instanceDirectory;
 
@@ -64,19 +74,21 @@ public final class InstanceReaderService implements Service {
     public OperationResult<InstanceInfo> readInstance() {
         final Path instanceFile = instanceDirectory.resolve(INSTANCE_FILE_NAME);
         final Path manifestFile = instanceDirectory.resolve(MANIFEST_FILE_NAME);
-        if (!Files.isRegularFile(instanceFile) || !Files.isRegularFile(manifestFile)) {
+        if (!Files.isRegularFile(instanceFile)) {
             return OperationResult.failure(new UserFacingError(
                     "CurseForge instance not found",
-                    "That folder does not hold a CurseForge instance's minecraftinstance.json and manifest.json.",
+                    "That folder does not hold a CurseForge instance: it has no minecraftinstance.json.",
                     "Looked in: " + instanceDirectory,
-                    "Point ServerCraft at the instance folder inside your CurseForge minecraft folder,"
-                            + " or skip this: the built-in pack is enough, and it is what a friend's machine uses."));
+                    "Choose the pack's own folder, inside CurseForge's Instances folder."));
         }
         final OperationResult<JsonObject> instanceRoot = readObjectFile(instanceFile, "the instance file");
         if (instanceRoot.isFailure()) {
             return OperationResult.failure(instanceRoot.getError());
         }
-        final OperationResult<JsonObject> manifestRoot = readObjectFile(manifestFile, "the pack manifest");
+        final OperationResult<JsonObject> manifestRoot = Files.isRegularFile(manifestFile)
+                ? readObjectFile(manifestFile, "the pack manifest")
+                : OperationResult.success(optionalObject(instanceRoot.getValue(), "manifest")
+                        .orElse(new JsonObject(Map.of())));
         if (manifestRoot.isFailure()) {
             return OperationResult.failure(manifestRoot.getError());
         }
@@ -102,46 +114,94 @@ public final class InstanceReaderService implements Service {
     private OperationResult<InstanceInfo> buildInstanceInfo(
             final JsonObject instanceRoot, final JsonObject manifestRoot) {
         try {
-            final int packProjectId = requireInt(instanceRoot, "projectID");
-            final int packFileId = requireInt(instanceRoot, "fileID");
-            final JsonObject installedModpack = requireObject(instanceRoot, "installedModpack");
-            final JsonObject installedFile = requireObject(installedModpack, "installedFile");
-            final int serverFilesFileId = requireInt(installedFile, "alternateFileId");
-            final String packName = requireString(manifestRoot, "name");
-            final String packVersion = requireString(manifestRoot, "version");
-
             final Optional<JsonObject> baseModLoader = optionalObject(instanceRoot, "baseModLoader");
+            final Optional<JsonObject> manifestMinecraft = optionalObject(manifestRoot, "minecraft");
             final String minecraftVersion = baseModLoader
                     .flatMap(loader -> optionalString(loader, "minecraftVersion"))
-                    .or(() -> optionalObject(manifestRoot, "minecraft")
-                            .flatMap(minecraft -> optionalString(minecraft, "version")))
+                    .or(() -> optionalString(instanceRoot, "gameVersion"))
+                    .or(() -> manifestMinecraft.flatMap(minecraft -> optionalString(minecraft, "version")))
                     .orElseThrow(() -> missing("minecraftVersion"));
-            final String forgeVersion = baseModLoader
+            final Optional<String> manifestLoaderId = manifestMinecraft.flatMap(InstanceReaderService::readLoaderId);
+            final ModLoader modLoader = readModLoader(baseModLoader, manifestLoaderId);
+            final String modLoaderVersion = baseModLoader
                     .flatMap(loader -> optionalString(loader, "forgeVersion"))
-                    .or(() -> forgeVersionFromManifest(manifestRoot))
+                    .or(() -> manifestLoaderId
+                            .filter(loaderId -> loaderId.contains("-"))
+                            .map(loaderId -> loaderId.substring(loaderId.indexOf('-') + 1)))
                     .orElseThrow(() -> missing("forgeVersion"));
 
-            final Set<Integer> packProjectIds = readPackProjectIds(manifestRoot);
-            final List<ModReference> addedMods = readAddedMods(instanceRoot, packProjectIds);
+            final List<JsonObject> installedMods = readInstalledMods(instanceRoot);
+            final List<ModReference> addedMods = readAddedMods(installedMods, readPackProjectIds(manifestRoot));
             addedMods.sort(Comparator.comparingInt(ModReference::projectId));
 
             return OperationResult.success(new InstanceInfo(
-                    packProjectId,
-                    packFileId,
-                    serverFilesFileId,
-                    packName,
-                    packVersion,
+                    optionalInt(instanceRoot, "projectID").orElse(0),
+                    optionalInt(instanceRoot, "fileID").orElse(0),
+                    readServerFilesFileId(instanceRoot),
+                    optionalString(manifestRoot, "name")
+                            .or(() -> optionalString(instanceRoot, "name"))
+                            .orElseThrow(() -> missing("string 'name'")),
+                    optionalString(manifestRoot, "version").orElse(""),
                     minecraftVersion,
-                    forgeVersion,
+                    modLoader,
+                    modLoaderVersion,
+                    manifestMinecraft.flatMap(minecraft -> optionalInt(minecraft, "recommendedRam"))
+                            .filter(megabytes -> megabytes > 0)
+                            .map(OptionalInt::of)
+                            .orElse(OptionalInt.empty()),
+                    installedMods.stream().anyMatch(mod -> optionalInt(mod, "addonID")
+                            .equals(Optional.of(SIMPLE_VOICE_CHAT_PROJECT_ID))),
                     addedMods));
         } catch (final MissingValueException missingValue) {
             return OperationResult.failure(new UserFacingError(
                     "Instance data incomplete",
                     "The instance files do not record everything ServerCraft reads.",
                     missingValue.getMessage(),
-                    "Let CurseForge verify the instance, then try again."
-                            + " The built-in pack still knows the 4.0.3 values."));
+                    "Open the pack in CurseForge once so it checks its files, then try again."));
         }
+    }
+
+    /**
+     * @return the author's server files. Some packs record them as the file's server pack,
+     *         others only as its alternate file (#38); 0 means none in both places
+     */
+    private static OptionalInt readServerFilesFileId(final JsonObject instanceRoot) {
+        final Optional<JsonObject> installedFile = optionalObject(instanceRoot, "installedModpack")
+                .flatMap(installedModpack -> optionalObject(installedModpack, "installedFile"));
+        return Stream.of("serverPackFileId", "alternateFileId")
+                .flatMap(memberName -> installedFile.flatMap(file -> optionalInt(file, memberName)).stream())
+                .filter(fileId -> fileId > 0)
+                .mapToInt(Integer::intValue)
+                .findFirst();
+    }
+
+    private static ModLoader readModLoader(
+            final Optional<JsonObject> baseModLoader, final Optional<String> manifestLoaderId) {
+        final Optional<Integer> curseForgeType = baseModLoader.flatMap(loader -> optionalInt(loader, "type"));
+        final Optional<ModLoader> installedLoader = curseForgeType.flatMap(ModLoader::findByCurseForgeType);
+        final Optional<ModLoader> manifestLoader = manifestLoaderId.flatMap(ModLoader::findByManifestId);
+        if (curseForgeType.isPresent() && installedLoader.isEmpty()) {
+            throw new MissingValueException("Unknown mod loader: baseModLoader.type is " + curseForgeType.get());
+        }
+        if (installedLoader.isPresent() && manifestLoader.isPresent() && !installedLoader.equals(manifestLoader)) {
+            throw new MissingValueException("The instance runs " + installedLoader.get().getDisplayName()
+                    + " but its pack is for " + manifestLoader.get().getDisplayName());
+        }
+        return installedLoader.or(() -> manifestLoader).orElseThrow(() -> missing("mod loader"));
+    }
+
+    /**
+     * @return the enabled addons that are mods. Resource packs, shaders and the like have
+     *         their own category in CurseForge and never belong on a server
+     */
+    private static List<JsonObject> readInstalledMods(final JsonObject instanceRoot) {
+        return requireArray(instanceRoot, "installedAddons").values().stream()
+                .filter(JsonObject.class::isInstance)
+                .map(JsonObject.class::cast)
+                .filter(addon -> optionalInt(addon, "categoryClassID").orElse(MODS_CATEGORY_CLASS)
+                        == MODS_CATEGORY_CLASS)
+                .filter(addon -> !addon.getValue("isEnabled").equals(Optional.of(new JsonBoolean(false))))
+                .toList();
     }
 
     private static Set<Integer> readPackProjectIds(final JsonObject manifestRoot) {
@@ -156,44 +216,29 @@ public final class InstanceReaderService implements Service {
     }
 
     private static List<ModReference> readAddedMods(
-            final JsonObject instanceRoot, final Set<Integer> packProjectIds) {
+            final List<JsonObject> installedMods, final Set<Integer> packProjectIds) {
         final List<ModReference> addedMods = new ArrayList<>();
-        final JsonArray installedAddons = requireArray(instanceRoot, "installedAddons");
-        for (final JsonValue addonValue : installedAddons.values()) {
-            if (!(addonValue instanceof JsonObject addonObject)) {
-                continue;
-            }
-            final Optional<Integer> projectId = optionalInt(addonObject, "addonID");
-            final Optional<Integer> fileId = optionalObject(addonObject, "installedFile")
+        for (final JsonObject installedMod : installedMods) {
+            final Optional<Integer> projectId = optionalInt(installedMod, "addonID");
+            final Optional<Integer> fileId = optionalObject(installedMod, "installedFile")
                     .flatMap(installedFile -> optionalInt(installedFile, "id"));
             if (projectId.isEmpty() || fileId.isEmpty() || packProjectIds.contains(projectId.get())) {
                 continue;
             }
-            final String displayName = optionalString(addonObject, "name")
+            final String displayName = optionalString(installedMod, "name")
                     .orElse("project " + projectId.get());
             addedMods.add(new ModReference(projectId.get(), fileId.get(), displayName));
         }
         return addedMods;
     }
 
-    private static Optional<String> forgeVersionFromManifest(final JsonObject manifestRoot) {
-        return optionalObject(manifestRoot, "minecraft")
-                .flatMap(minecraft -> optionalArray(minecraft, "modLoaders"))
+    private static Optional<String> readLoaderId(final JsonObject manifestMinecraft) {
+        return optionalArray(manifestMinecraft, "modLoaders")
                 .flatMap(loaders -> loaders.values().stream()
-                        .filter(loaderValue -> loaderValue instanceof JsonObject)
-                        .map(loaderValue -> (JsonObject) loaderValue)
+                        .filter(JsonObject.class::isInstance)
+                        .map(JsonObject.class::cast)
                         .findFirst())
-                .flatMap(loader -> optionalString(loader, "id"))
-                .flatMap(loaderId -> loaderId.startsWith("forge-")
-                        ? Optional.of(loaderId.substring("forge-".length()))
-                        : Optional.empty());
-    }
-
-    private static JsonObject requireObject(final JsonObject object, final String name) {
-        return object.getValue(name)
-                .filter(value -> value instanceof JsonObject)
-                .map(value -> (JsonObject) value)
-                .orElseThrow(() -> missing("object '" + name + "'"));
+                .flatMap(loader -> optionalString(loader, "id"));
     }
 
     private static JsonArray requireArray(final JsonObject object, final String name) {
@@ -201,14 +246,6 @@ public final class InstanceReaderService implements Service {
                 .filter(value -> value instanceof JsonArray)
                 .map(value -> (JsonArray) value)
                 .orElseThrow(() -> missing("array '" + name + "'"));
-    }
-
-    private static int requireInt(final JsonObject object, final String name) {
-        return optionalInt(object, name).orElseThrow(() -> missing("number '" + name + "'"));
-    }
-
-    private static String requireString(final JsonObject object, final String name) {
-        return optionalString(object, name).orElseThrow(() -> missing("string '" + name + "'"));
     }
 
     private static Optional<JsonObject> optionalObject(final JsonObject object, final String name) {

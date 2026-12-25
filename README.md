@@ -46,6 +46,8 @@ You don't need to install Java or the modpack to host. Starting the server accep
 ## What it does
 
 - Downloads the pack's official server files and runs them in a container.
+- Runs Vault Hunters out of the box, or another pack you installed with CurseForge, if its
+  author publishes server files.
 - Starts and stops the server, with a live log and a console.
 - Suggests how much RAM to use, and lets you change it before each start.
 - Manages the whitelist and operators.
@@ -59,7 +61,7 @@ You don't need to install Java or the modpack to host. Starting the server accep
   world yourself; the hosting guide says
   [where it is](docs/hosting.md#update-or-remove-servercraft).
 - **It can't move the server to a newer pack version yet**
-  ([#7](https://github.com/LRobles917/ServerCraft/issues/7)). It runs pack version 4.0.3.
+  ([#7](https://github.com/LRobles917/ServerCraft/issues/7)). A server stays on the version you set it up with.
 - **The first start can look frozen on Windows** for many minutes while the pack unpacks
   ([#25](https://github.com/LRobles917/ServerCraft/issues/25)). Leave it running, because
   stopping it starts the unpacking over.

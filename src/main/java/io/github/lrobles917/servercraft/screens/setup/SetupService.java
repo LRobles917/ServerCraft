@@ -1,5 +1,8 @@
 package io.github.lrobles917.servercraft.screens.setup;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -8,6 +11,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import io.github.lrobles917.servercraft.compose.ComposeWriterService;
 import io.github.lrobles917.servercraft.compose.EnvFileService;
@@ -16,6 +20,7 @@ import io.github.lrobles917.servercraft.compose.PlayitKeyFileService;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.core.UserFacingError;
+import io.github.lrobles917.servercraft.instance.InstanceFinderService;
 import io.github.lrobles917.servercraft.instance.InstanceInfo;
 import io.github.lrobles917.servercraft.instance.InstanceReaderService;
 import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
@@ -34,12 +39,14 @@ import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 
 /**
- * Saves the setup screen's choices. The pack is resolved first, so a CurseForge
- * instance that can't be used changes nothing. Unknown added mods block the save: the
- * screen asks about them ({@link #findUnknownMods}, {@link #saveModSides}), never a
- * guess. Then come the active server's settings (#39), the {@code .env} once, the
- * playit.gg key (#8), and the generated compose.yaml with the RAM rules applied. On
- * success the server screen can Start.
+ * Saves the setup screen's choices. The pack is worked out first, so a CurseForge
+ * instance that can't be used changes nothing. A server keeps the pack stored with it for
+ * as long as the same instance is chosen, and one that already has a world can't get
+ * another pack (#41). Unknown added mods block the save: the screen asks about them
+ * ({@link #findUnknownMods}, {@link #saveModSides}), never a guess. Then come the active
+ * server's settings and pack, the {@code .env} once, the playit.gg key (#8), and the
+ * generated compose.yaml with the RAM rules applied. On success the server screen can
+ * Start.
  */
 public final class SetupService implements Service {
 
@@ -61,18 +68,50 @@ public final class SetupService implements Service {
     private final PackResolutionService packResolutionService;
     private final MemoryAllocationService memoryService;
     private final PlayitKeyFileService playitKeyFileService;
+    private final InstanceFinderService instanceFinderService;
 
     /**
      * @param appPaths              the per-OS paths the files are written into
      * @param addSelinuxMountLabel  true on Linux, where bind mounts need {@code :Z}
      */
     public SetupService(final AppPathsService appPaths, final boolean addSelinuxMountLabel) {
+        this(appPaths, addSelinuxMountLabel,
+                InstanceFinderService.createFor(
+                        System.getenv(), System.getProperty("os.name", ""), Path.of(System.getProperty("user.home"))),
+                new ModClassificationService(Optional.of(findOwnerModSidesFile(appPaths))));
+    }
+
+    private SetupService(
+            final AppPathsService appPaths,
+            final boolean addSelinuxMountLabel,
+            final InstanceFinderService instanceFinderService,
+            final ModClassificationService modClassificationService) {
+        this(appPaths, addSelinuxMountLabel, instanceFinderService, modClassificationService,
+                new PackResolutionService(modClassificationService));
+    }
+
+    /**
+     * @param appPaths              the per-OS paths the files are written into
+     * @param addSelinuxMountLabel  true on Linux, where bind mounts need {@code :Z}
+     * @param instanceFinderService finds the CurseForge instances to choose from
+     * @param modClassificationService says which side each added mod belongs on, and keeps
+     *                                 the owner's answers
+     * @param packResolutionService works out a pack from its instance, with the same answers
+     */
+    public SetupService(
+            final AppPathsService appPaths,
+            final boolean addSelinuxMountLabel,
+            final InstanceFinderService instanceFinderService,
+            final ModClassificationService modClassificationService,
+            final PackResolutionService packResolutionService) {
+        this.instanceFinderService = Objects.requireNonNull(instanceFinderService, "instanceFinderService");
         this.appPaths = Objects.requireNonNull(appPaths, "appPaths");
         this.profileStore = new ProfileStoreService(appPaths);
         this.envFileService = new EnvFileService();
         this.composeWriterService = new ComposeWriterService(addSelinuxMountLabel);
-        this.modClassificationService = new ModClassificationService(Optional.of(getOwnerModSidesFile()));
-        this.packResolutionService = new PackResolutionService(modClassificationService);
+        this.modClassificationService =
+                Objects.requireNonNull(modClassificationService, "modClassificationService");
+        this.packResolutionService = Objects.requireNonNull(packResolutionService, "packResolutionService");
         this.memoryService = MemoryAllocationService.createForThisComputer(new ProcessCommandRunner());
         this.playitKeyFileService = new PlayitKeyFileService();
     }
@@ -89,19 +128,44 @@ public final class SetupService implements Service {
     }
 
     /**
-     * @return the pack the setup screen offers world types and a default name for; the
-     *         built-in one until servers can have different packs (#41)
+     * @return the server the setup screen edits, with the defaults before the first save; or
+     *         a readable error
      */
-    public PackDefinition getPackDefinition() {
-        return BuiltInPackSource.getPackDefinition();
+    public OperationResult<ServerProfile> loadServer() {
+        return profileStore.loadActiveProfile();
     }
 
     /**
-     * @return the settings of the server the setup screen edits, the defaults before the
-     *         first save; or a readable error
+     * @param server the server the setup screen edits
+     * @return the pack it has now, as a line of the pack list
      */
-    public OperationResult<ServerSettings> loadSettings() {
-        return profileStore.loadActiveProfile().map(ServerProfile::settings);
+    public PackChoice getCurrentPackChoice(final ServerProfile server) {
+        final PackDefinition pack = server.getPackDefinition();
+        return server.settings().instanceDirectory()
+                .map(instanceDirectory -> new PackChoice(Optional.of(instanceDirectory),
+                        server.pack().isPresent()
+                                ? (pack.packName() + " " + pack.packVersion()).trim()
+                                : String.valueOf(instanceDirectory.getFileName())))
+                .orElseGet(SetupService::createBuiltInPackChoice);
+    }
+
+    /**
+     * Looks for the CurseForge instances on this PC, which reads a file of each.
+     *
+     * @return the packs to choose from: the built-in one, then the instances by name
+     */
+    public List<PackChoice> listPackChoices() {
+        return Stream.concat(
+                Stream.of(createBuiltInPackChoice()),
+                instanceFinderService.findInstances().stream()
+                        .map(instance -> new PackChoice(Optional.of(instance.directory()), instance.describe())))
+                .toList();
+    }
+
+    private static PackChoice createBuiltInPackChoice() {
+        final PackDefinition builtInPack = BuiltInPackSource.getPackDefinition();
+        return new PackChoice(Optional.empty(),
+                builtInPack.packName() + " " + builtInPack.packVersion() + " (built in)");
     }
 
     /**
@@ -114,22 +178,27 @@ public final class SetupService implements Service {
     }
 
     /**
-     * @param settings         the setup screen's choices, validated on save
+     * @param chosenSettings   the setup screen's choices, validated on save; a blank name in
+     *                         the server list becomes one made from the pack's name
      * @param curseForgeApiKey the user's own key; blank means "the stored one stays"
      * @param playitSecretKey  a new playit.gg agent key; blank means "the stored one stays"
      * @param removePlayitKey  true to forget the stored playit.gg key, turning the tunnel off
      * @return a one-line confirmation for the window, or a readable error; never throws
      */
     public OperationResult<String> saveSetup(
-            final ServerSettings settings,
+            final ServerSettings chosenSettings,
             final String curseForgeApiKey,
             final String playitSecretKey,
             final boolean removePlayitKey) {
-        Objects.requireNonNull(settings, "settings");
+        Objects.requireNonNull(chosenSettings, "chosenSettings");
         Objects.requireNonNull(curseForgeApiKey, "curseForgeApiKey");
         Objects.requireNonNull(playitSecretKey, "playitSecretKey");
-        final OperationResult<ResolvedPack> packResult =
-                packResolutionService.resolvePack(settings.instanceDirectory());
+        final OperationResult<ServerProfile> serverResult = profileStore.loadActiveProfile();
+        if (serverResult.isFailure()) {
+            return OperationResult.failure(serverResult.getError());
+        }
+        final ServerProfile server = serverResult.getValue();
+        final OperationResult<ResolvedPack> packResult = choosePack(server, chosenSettings.instanceDirectory());
         if (packResult.isFailure()) {
             return OperationResult.failure(new UserFacingError(
                     "Setup could not be saved",
@@ -141,13 +210,10 @@ public final class SetupService implements Service {
         if (!pack.unknownMods().isEmpty()) {
             return OperationResult.failure(PackResolutionService.createUnknownModsError(pack.unknownMods()));
         }
-        final OperationResult<HostPaths> hostPathsResult =
-                profileStore.loadActiveProfile().map(profileStore::getHostPaths);
-        if (hostPathsResult.isFailure()) {
-            return OperationResult.failure(hostPathsResult.getError());
-        }
-        final HostPaths hostPaths = hostPathsResult.getValue();
-        final OperationResult<Void> settingsWriteResult = profileStore.saveActiveSettings(settings);
+        final ServerSettings settings =
+                applyPackDefaults(chosenSettings, server.getPackDefinition(), pack.definition());
+        final HostPaths hostPaths = profileStore.getHostPaths(server);
+        final OperationResult<Void> settingsWriteResult = profileStore.saveActiveServer(settings, pack);
         if (settingsWriteResult.isFailure()) {
             return OperationResult.failure(settingsWriteResult.getError());
         }
@@ -195,7 +261,65 @@ public final class SetupService implements Service {
      *         never throws
      */
     public OperationResult<List<ModReference>> findUnknownMods(final Optional<Path> instanceDirectory) {
-        return packResolutionService.resolvePack(instanceDirectory).map(ResolvedPack::unknownMods);
+        return profileStore.loadActiveProfile()
+                .flatMap(server -> choosePack(server, instanceDirectory))
+                .map(ResolvedPack::unknownMods);
+    }
+
+    /**
+     * Works out the pack a save would store.
+     */
+    private OperationResult<ResolvedPack> choosePack(
+            final ServerProfile server, final Optional<Path> instanceDirectory) {
+        if (server.pack().isPresent() && server.settings().instanceDirectory().equals(instanceDirectory)) {
+            // Saving other settings never moves a server to what its instance holds today.
+            return OperationResult.success(server.pack().get());
+        }
+        final OperationResult<ResolvedPack> packResult = packResolutionService.resolvePack(instanceDirectory);
+        if (packResult.isFailure()) {
+            return packResult;
+        }
+        final PackDefinition currentPack = server.getPackDefinition();
+        final PackDefinition chosenPack = packResult.getValue().definition();
+        final boolean isOtherPack = chosenPack.packProjectId() != currentPack.packProjectId()
+                || server.pack().isPresent() && chosenPack.packFileId() != currentPack.packFileId();
+        return isOtherPack && hasServerFiles(profileStore.getHostPaths(server).serverWorldDirectory())
+                ? OperationResult.failure(new UserFacingError(
+                        "This server already has a pack",
+                        "Its world was made with " + describePack(currentPack) + ", and "
+                                + describePack(chosenPack) + " could damage it.",
+                        "",
+                        "Choose the pack it had before."))
+                : packResult;
+    }
+
+    private static String describePack(final PackDefinition pack) {
+        return (pack.packName() + " " + pack.packVersion()).trim();
+    }
+
+    private static boolean hasServerFiles(final Path worldDirectory) {
+        if (!Files.isDirectory(worldDirectory)) {
+            return false;
+        }
+        try (Stream<Path> children = Files.list(worldDirectory)) {
+            return children.findAny().isPresent();
+        } catch (final IOException | UncheckedIOException | SecurityException unreadableFolder) {
+            // A folder that can't be looked into may hold a world.
+            return true;
+        }
+    }
+
+    private static ServerSettings applyPackDefaults(
+            final ServerSettings settings, final PackDefinition previousPack, final PackDefinition chosenPack) {
+        final ServerSettings namedSettings = settings.motd().isBlank()
+                ? settings.withMotd(ServerSettings.createDefaultMotd(chosenPack.packName()))
+                : settings;
+        if (previousPack.packProjectId() == chosenPack.packProjectId()) {
+            return namedSettings;
+        }
+        return BuiltInPackSource.isBuiltInPack(chosenPack)
+                ? namedSettings.withBuiltInPackDefaults()
+                : namedSettings.withPackDefaults();
     }
 
     /**
@@ -212,6 +336,10 @@ public final class SetupService implements Service {
      * @return the file the owner's answers about added mods are kept in
      */
     public Path getOwnerModSidesFile() {
+        return findOwnerModSidesFile(appPaths);
+    }
+
+    private static Path findOwnerModSidesFile(final AppPathsService appPaths) {
         return appPaths.getConfigDirectory().resolve(ModClassificationService.OWNER_SIDES_FILE_NAME);
     }
 
@@ -226,28 +354,46 @@ public final class SetupService implements Service {
     }
 
     /**
-     * Checks a folder the owner picked as their CurseForge instance, before anything is
-     * saved, so the setup screen can say what it found.
+     * Checks the chosen pack before anything is saved, so the setup screen can say what it
+     * found.
      *
-     * @param instanceDirectory the folder to check
-     * @return one line naming the pack, the added mods the server gets and the ones saving
-     *         will ask about, or a readable error (not an instance, or unreadable); never
-     *         throws
+     * @param instanceDirectory the CurseForge instance the owner chose, or empty for the
+     *                          built-in pack
+     * @return what a save would store, or a readable error (not an instance, no server
+     *         files, another pack than the server's world); never throws
      */
-    public OperationResult<String> checkInstanceFolder(final Path instanceDirectory) {
+    public OperationResult<PackCheck> checkPack(final Optional<Path> instanceDirectory) {
         Objects.requireNonNull(instanceDirectory, "instanceDirectory");
-        final OperationResult<InstanceInfo> instanceResult =
-                new InstanceReaderService(instanceDirectory).readInstance();
-        if (instanceResult.isFailure()) {
-            return OperationResult.failure(instanceResult.getError());
+        final OperationResult<ServerProfile> serverResult = profileStore.loadActiveProfile();
+        if (serverResult.isFailure()) {
+            return OperationResult.failure(serverResult.getError());
         }
-        final OperationResult<ResolvedPack> packResult =
-                packResolutionService.resolvePack(Optional.of(instanceDirectory));
+        final ServerProfile server = serverResult.getValue();
+        final OperationResult<ResolvedPack> packResult = choosePack(server, instanceDirectory);
         if (packResult.isFailure()) {
             return OperationResult.failure(packResult.getError());
         }
         final ResolvedPack pack = packResult.getValue();
-        final InstanceInfo instance = instanceResult.getValue();
+        final boolean isStoredPack = server.pack().filter(pack::equals).isPresent();
+        final String summary = instanceDirectory.isEmpty() || isStoredPack
+                ? describeStoredPack(pack)
+                : new InstanceReaderService(instanceDirectory.get()).readInstance()
+                        .map(instance -> describeInstance(instance, pack))
+                        .getValue();
+        return OperationResult.success(new PackCheck(pack.definition(), summary));
+    }
+
+    /** What the server runs, without looking at an instance that may be gone. */
+    private static String describeStoredPack(final ResolvedPack pack) {
+        final PackDefinition definition = pack.definition();
+        return describePack(definition) + " \u00b7 Minecraft " + definition.minecraftVersion()
+                + " \u00b7 " + definition.modLoader().getDisplayName()
+                + (pack.serverMods().isEmpty() ? "" : " \u00b7 the server also installs " + pack.serverMods().stream()
+                        .map(ModReference::displayName)
+                        .collect(Collectors.joining(", ")));
+    }
+
+    private static String describeInstance(final InstanceInfo instance, final ResolvedPack pack) {
         final Set<Integer> serverProjectIds = pack.serverMods().stream()
                 .map(ModReference::projectId)
                 .collect(Collectors.toSet());
@@ -258,7 +404,7 @@ public final class SetupService implements Service {
         final int unknownCount = pack.unknownMods().size();
         final int clientOnlyCount = instance.addedMods().size() - addedServerModNames.size() - unknownCount;
         final StringBuilder summary = new StringBuilder(
-                "Found " + instance.packName() + " " + instance.packVersion());
+                "Found " + describePack(pack.definition()));
         if (instance.addedMods().isEmpty()) {
             summary.append(" \u00b7 no mods added on top of the pack");
         } else {
@@ -278,7 +424,7 @@ public final class SetupService implements Service {
                                 .collect(Collectors.joining(", ")));
             }
         }
-        return OperationResult.success(summary.toString());
+        return summary.toString();
     }
 
     private OperationResult<Void> storeApiKey(final String curseForgeApiKey) {

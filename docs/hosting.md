@@ -64,15 +64,20 @@ Open ServerCraft and fill in:
 
 1. **API key:** choose **Get a key on the CurseForge console**, sign in, and copy your own
    key. It stays on your computer.
-2. **Whitelist:** the exact Minecraft names of everyone who may join, you included.
-3. **Operators:** who may run commands in the game.
-4. **Play over the internet:** needed when friends aren't on your network. The steps are at
+2. **Pack:** Vault Hunters is built in. The list also has the packs you installed with
+   CurseForge on this PC, and **Other folder…** finds one kept anywhere else. A pack needs
+   server files from its author; ServerCraft says so when there are none. If you added mods
+   to a pack, saving asks about each one it doesn't know.
+3. **Whitelist:** the exact Minecraft names of everyone who may join, you included.
+4. **Operators:** who may run commands in the game.
+5. **Play over the internet:** needed when friends aren't on your network. The steps are at
    the end of `JOINING.md`, under *For the host*.
-5. **Advanced: use my CurseForge instance:** leave it empty. The pack is built in. Choose
-   your CurseForge profile's folder only if you added mods the server should have too;
-   ServerCraft asks about each one it doesn't know when you save.
 
 Then choose **Save and continue**.
+
+The server keeps the pack version you chose, even when CurseForge updates your own copy. If you
+add or remove mods there later, the server screen says so, and **Update the server** puts them
+in place at the next start.
 
 ## 4. Start the server
 

@@ -23,8 +23,9 @@ import java.util.Optional;
  * @param motd              the message of the day shown in the server list
  * @param whitelistedPlayers player names the server admits (online mode is always on)
  * @param operators         player names with operator rights
- * @param difficulty        "peaceful", "easy", "normal" or "hard"
- * @param viewDistance      the server's view distance, in chunks
+ * @param difficulty        "peaceful", "easy", "normal" or "hard"; empty for what the pack's
+ *                          own server.properties says (#41)
+ * @param viewDistance      the server's view distance in chunks; empty for the pack's own
  * @param tunnelAddresses   where friends outside the owner's network join (#8); none
  *                          when only the owner's network can join
  */
@@ -37,8 +38,8 @@ public record ServerSettings(
         String motd,
         List<String> whitelistedPlayers,
         List<String> operators,
-        String difficulty,
-        int viewDistance,
+        Optional<String> difficulty,
+        Optional<Integer> viewDistance,
         TunnelAddresses tunnelAddresses) {
 
     /**
@@ -54,6 +55,7 @@ public record ServerSettings(
         whitelistedPlayers = List.copyOf(whitelistedPlayers);
         operators = List.copyOf(operators);
         difficulty = Objects.requireNonNull(difficulty, "difficulty");
+        viewDistance = Objects.requireNonNull(viewDistance, "viewDistance");
         tunnelAddresses = Objects.requireNonNull(tunnelAddresses, "tunnelAddresses");
     }
 
@@ -68,8 +70,8 @@ public record ServerSettings(
      * @param motd               the message of the day
      * @param whitelistedPlayers player names the server admits
      * @param operators          player names with operator rights
-     * @param difficulty         "peaceful", "easy", "normal" or "hard"
-     * @param viewDistance       the server's view distance, in chunks
+     * @param difficulty         "peaceful", "easy", "normal" or "hard", or empty for the pack's own
+     * @param viewDistance       the server's view distance in chunks, or empty for the pack's own
      */
     public ServerSettings(
             final Optional<Path> instanceDirectory,
@@ -80,8 +82,8 @@ public record ServerSettings(
             final String motd,
             final List<String> whitelistedPlayers,
             final List<String> operators,
-            final String difficulty,
-            final int viewDistance) {
+            final Optional<String> difficulty,
+            final Optional<Integer> viewDistance) {
         this(instanceDirectory, memoryGigabytes, worldType, gamePort, voicePort, motd,
                 whitelistedPlayers, operators, difficulty, viewDistance, TunnelAddresses.none());
     }
@@ -96,18 +98,47 @@ public record ServerSettings(
     }
 
     /**
-     * @param newMotd               the name in the server list
-     * @param newWhitelistedPlayers player names the server admits
-     * @param newOperators          player names with operator rights
-     * @return the defaults with these values, on this server's ports and tunnel addresses:
-     *         what another server on the same machine starts from
+     * What another server on the same machine starts from (#39): this one's players, ports
+     * and tunnel addresses, and otherwise the defaults.
+     *
+     * @param newInstanceDirectory the instance the new server's pack comes from, or empty
+     * @param newMotd              the name in the server list
+     * @param newWorldType         the world type
+     * @return the new server's settings
      */
     public ServerSettings createSettingsForNewServer(
-            final String newMotd, final List<String> newWhitelistedPlayers, final List<String> newOperators) {
-        final ServerSettings defaults = defaultSettings();
-        return new ServerSettings(defaults.instanceDirectory, defaults.memoryGigabytes, defaults.worldType,
-                gamePort, voicePort, newMotd, newWhitelistedPlayers, newOperators,
-                defaults.difficulty, defaults.viewDistance, tunnelAddresses);
+            final Optional<Path> newInstanceDirectory, final String newMotd, final WorldType newWorldType) {
+        return new ServerSettings(newInstanceDirectory, Optional.empty(), newWorldType, gamePort, voicePort,
+                newMotd, whitelistedPlayers, operators, defaultSettings().difficulty, defaultSettings().viewDistance,
+                tunnelAddresses);
+    }
+
+    /**
+     * @return a copy of these settings where the pack's own server.properties decides the
+     *         difficulty and the view distance
+     */
+    public ServerSettings withPackDefaults() {
+        return new ServerSettings(instanceDirectory, memoryGigabytes, worldType, gamePort, voicePort,
+                motd, whitelistedPlayers, operators, Optional.empty(), Optional.empty(), tunnelAddresses);
+    }
+
+    /**
+     * @return a copy of these settings with the difficulty and view distance ServerCraft
+     *         gives its built-in pack
+     */
+    public ServerSettings withBuiltInPackDefaults() {
+        return new ServerSettings(instanceDirectory, memoryGigabytes, worldType, gamePort, voicePort,
+                motd, whitelistedPlayers, operators, defaultSettings().difficulty, defaultSettings().viewDistance,
+                tunnelAddresses);
+    }
+
+    /**
+     * @param newMotd the name in the server list
+     * @return a copy of these settings with only that name changed
+     */
+    public ServerSettings withMotd(final String newMotd) {
+        return new ServerSettings(instanceDirectory, memoryGigabytes, worldType, gamePort, voicePort,
+                newMotd, whitelistedPlayers, operators, difficulty, viewDistance, tunnelAddresses);
     }
 
     /**
@@ -135,7 +166,7 @@ public record ServerSettings(
                 createDefaultMotd(DEFAULT_PACK_NAME),
                 List.of(),
                 List.of(),
-                "normal",
-                10);
+                Optional.of("normal"),
+                Optional.of(10));
     }
 }

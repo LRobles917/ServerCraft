@@ -65,6 +65,15 @@ public final class BuiltInPackSource implements PackSource {
     }
 
     /**
+     * @param pack any pack
+     * @return true for the built-in pack in any version. ServerCraft has its own defaults for
+     *         it; every other pack brings its own in its server.properties (#41)
+     */
+    public static boolean isBuiltInPack(final PackDefinition pack) {
+        return pack.packProjectId() == PACK_PROJECT_ID;
+    }
+
+    /**
      * @return the same pack without the result around it, for callers that need its fixed
      *         values and nothing else
      */

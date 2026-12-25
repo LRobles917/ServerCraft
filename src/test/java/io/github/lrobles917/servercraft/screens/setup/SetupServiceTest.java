@@ -12,10 +12,14 @@ import java.util.Map;
 import java.util.Optional;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
+import io.github.lrobles917.servercraft.instance.InstanceFinderService;
+import io.github.lrobles917.servercraft.instance.InstanceFixtures;
+import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.ModReference;
 import io.github.lrobles917.servercraft.pack.ModSide;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.profile.ServerProfile;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.TunnelAddresses;
 import io.github.lrobles917.servercraft.settings.WorldType;
@@ -44,7 +48,7 @@ class SetupServiceTest {
     private static ServerSettings settingsWith(final Optional<Path> instanceDirectory) {
         return new ServerSettings(
                 instanceDirectory, Optional.empty(), WorldType.SKY_VAULTS, 25565, 24454,
-                "Our vault server", List.of("SneakyHelix"), List.of("SneakyHelix"), "normal", 10);
+                "Our vault server", List.of("SneakyHelix"), List.of("SneakyHelix"), Optional.of("normal"), Optional.of(10));
     }
 
     @Test
@@ -162,7 +166,7 @@ class SetupServiceTest {
                 appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
         final ServerSettings samePortTwice = new ServerSettings(
                 Optional.empty(), Optional.empty(), WorldType.SKY_VAULTS, 25565, 25565,
-                "broken", List.of(), List.of(), "normal", 10);
+                "broken", List.of(), List.of(), Optional.of("normal"), Optional.of(10));
 
         final OperationResult<String> saveResult =
                 new SetupService(appPaths, true).saveSetup(samePortTwice, "test-key");
@@ -180,26 +184,26 @@ class SetupServiceTest {
                 { "addonID": 581495, "name": "JJElytraSwap", "installedFile": { "id": 2 } }
                 """);
 
-        final OperationResult<String> checkResult = new SetupService(
+        final OperationResult<PackCheck> checkResult = new SetupService(
                 appPathsAt(homeDirectory, homeDirectory, homeDirectory, homeDirectory), true)
-                .checkInstanceFolder(instanceDirectory);
+                .checkPack(Optional.of(instanceDirectory));
 
         assertTrue(checkResult.isSuccess(), () -> checkResult.isFailure()
                 ? checkResult.getError().toString() : "unexpected failure");
         assertEquals("Found Vault Hunters Third Edition Remastered 4.0.3"
                 + " \u00b7 the server also installs Carry On"
-                + " \u00b7 2 client-only mods left out", checkResult.getValue());
+                + " \u00b7 2 client-only mods left out", checkResult.getValue().summary());
     }
 
     @Test
     void checkingAFolderWithoutAnInstanceSaysSo(
             @TempDir final Path homeDirectory, @TempDir final Path emptyDirectory) {
-        final OperationResult<String> checkResult = new SetupService(
+        final OperationResult<PackCheck> checkResult = new SetupService(
                 appPathsAt(homeDirectory, homeDirectory, homeDirectory, homeDirectory), true)
-                .checkInstanceFolder(emptyDirectory);
+                .checkPack(Optional.of(emptyDirectory));
 
         assertTrue(checkResult.isFailure());
-        assertEquals("CurseForge instance not found", checkResult.getError().getErrorTitle());
+        assertEquals("CurseForge instance could not be read", checkResult.getError().getErrorTitle());
     }
 
     @Test
@@ -209,13 +213,13 @@ class SetupServiceTest {
                 { "addonID": 999999, "name": "Mystery Mod", "installedFile": { "id": 111 } }
                 """);
 
-        final OperationResult<String> checkResult = new SetupService(
+        final OperationResult<PackCheck> checkResult = new SetupService(
                 appPathsAt(homeDirectory, homeDirectory, homeDirectory, homeDirectory), true)
-                .checkInstanceFolder(instanceDirectory);
+                .checkPack(Optional.of(instanceDirectory));
 
         assertTrue(checkResult.isSuccess());
         assertEquals("Found Vault Hunters Third Edition Remastered 4.0.3"
-                + " \u00b7 saving asks you about Mystery Mod", checkResult.getValue());
+                + " \u00b7 saving asks you about Mystery Mod", checkResult.getValue().summary());
     }
 
     private static void writeInstance(final Path instanceDirectory, final String addonsJson)
@@ -288,6 +292,93 @@ class SetupServiceTest {
         assertTrue(saveResult.isFailure());
         assertEquals("That is not a playit.gg secret key", saveResult.getError().getErrorTitle());
         assertFalse(Files.exists(dataDirectory.resolve("servercraft/playit-secret-key")));
+    }
+
+    /** A saved server on the built-in pack, and an instance of another pack next to it. */
+    private static AppPathsService saveBuiltInServer(final Path homeDirectory) throws IOException {
+        final AppPathsService appPaths = appPathsAt(homeDirectory, homeDirectory.resolve("config"),
+                homeDirectory.resolve("data"), homeDirectory.resolve("cache"));
+        assertTrue(new SetupService(appPaths, true).saveSetup(settingsWith(Optional.empty()), "test-key").isSuccess());
+        InstanceFixtures.writeOtherPack(homeDirectory.resolve("Odyssey"), "");
+        return appPaths;
+    }
+
+    /** With an answer for the Java version, so no test asks Mojang. */
+    private static SetupService setupServiceAt(final AppPathsService appPaths) {
+        final ModClassificationService classification = new ModClassificationService(Optional.of(
+                appPaths.getConfigDirectory().resolve(ModClassificationService.OWNER_SIDES_FILE_NAME)));
+        return new SetupService(appPaths, true, new InstanceFinderService(
+                appPaths.getConfigDirectory().resolve("none.json"), List.of()),
+                classification,
+                new PackResolutionService(classification, minecraftVersion -> OperationResult.success(21)));
+    }
+
+    @Test
+    void aServerWithoutAWorldCanGetAnotherPackWithThePacksOwnRules(@TempDir final Path homeDirectory)
+            throws IOException {
+        final AppPathsService appPaths = saveBuiltInServer(homeDirectory);
+        final SetupService setupService = setupServiceAt(appPaths);
+        final Optional<Path> instanceDirectory = Optional.of(homeDirectory.resolve("Odyssey"));
+        assertEquals("Found Ambient Odyssey 1.8.1 \u00b7 no mods added on top of the pack",
+                setupService.checkPack(instanceDirectory).getValue().summary());
+
+        final OperationResult<String> saveResult = setupService.saveSetup(new ServerSettings(
+                instanceDirectory, Optional.of(8), WorldType.FROM_PACK, 25565, 24454, "",
+                List.of("SneakyHelix"), List.of(), Optional.of("normal"), Optional.of(10)), "");
+
+        assertTrue(saveResult.isSuccess(), () -> saveResult.getError().toString());
+        final ServerProfile server = setupService.loadServer().getValue();
+        assertEquals("Ambient Odyssey", server.getPackDefinition().packName());
+        assertEquals("An Ambient Odyssey server", server.settings().motd());
+        assertEquals(Optional.empty(), server.settings().difficulty());
+        assertEquals(Optional.empty(), server.settings().viewDistance());
+        final String composeContent = read(appPaths.getDataDirectory().resolve("compose.yaml"));
+        assertTrue(composeContent.contains("TYPE: NEOFORGE"), composeContent);
+        assertFalse(composeContent.contains("DIFFICULTY"), composeContent);
+
+        // And back: ServerCraft's own choices for the built-in pack return.
+        assertTrue(setupService.saveSetup(settingsWith(Optional.empty()), "").isSuccess());
+        assertEquals(Optional.of("normal"), setupService.loadServer().getValue().settings().difficulty());
+    }
+
+    @Test
+    void aServerWithAWorldKeepsItsPack(@TempDir final Path homeDirectory) throws IOException {
+        final AppPathsService appPaths = saveBuiltInServer(homeDirectory);
+        final SetupService setupService = setupServiceAt(appPaths);
+        Files.createDirectories(appPaths.getDataDirectory().resolve("data/world"));
+        final ServerProfile serverBefore = setupService.loadServer().getValue();
+        final Optional<Path> instanceDirectory = Optional.of(homeDirectory.resolve("Odyssey"));
+
+        assertEquals("This server already has a pack",
+                setupService.checkPack(instanceDirectory).getError().getErrorTitle());
+        assertTrue(setupService.saveSetup(settingsWith(instanceDirectory), "").isFailure());
+        assertEquals(serverBefore, setupService.loadServer().getValue());
+
+        // An instance of the same version is the same pack, so its added mods can be used.
+        final Path sameVersion = Files.createDirectories(homeDirectory.resolve("Vault Hunters"));
+        writeInstance(sameVersion, "");
+        assertTrue(setupService.saveSetup(settingsWith(Optional.of(sameVersion)), "").isSuccess());
+    }
+
+    @Test
+    void savingOtherSettingsKeepsTheStoredPackEvenWithoutTheInstance(@TempDir final Path homeDirectory)
+            throws IOException {
+        final AppPathsService appPaths = saveBuiltInServer(homeDirectory);
+        final SetupService setupService = setupServiceAt(appPaths);
+        final Path instanceDirectory = homeDirectory.resolve("Odyssey");
+        assertTrue(setupService.saveSetup(settingsWith(Optional.of(instanceDirectory)), "").isSuccess());
+        final ServerProfile serverBefore = setupService.loadServer().getValue();
+        Files.delete(instanceDirectory.resolve("minecraftinstance.json"));
+        Files.delete(instanceDirectory.resolve("manifest.json"));
+        Files.delete(instanceDirectory);
+
+        assertEquals("Ambient Odyssey 1.8.1 \u00b7 Minecraft 1.21.1 \u00b7 NeoForge",
+                setupService.checkPack(Optional.of(instanceDirectory)).getValue().summary());
+        assertEquals(new PackChoice(Optional.of(instanceDirectory), "Ambient Odyssey 1.8.1"),
+                setupService.getCurrentPackChoice(serverBefore));
+        assertEquals(List.of(), setupService.findUnknownMods(Optional.of(instanceDirectory)).getValue());
+        assertTrue(setupService.saveSetup(serverBefore.settings(), "").isSuccess());
+        assertEquals(serverBefore, setupService.loadServer().getValue());
     }
 
     private static String read(final Path file) {
