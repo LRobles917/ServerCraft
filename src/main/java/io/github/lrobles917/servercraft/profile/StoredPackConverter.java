@@ -60,6 +60,9 @@ final class StoredPackConverter {
         members.put("modLoaderVersion", new JsonString(definition.modLoaderVersion()));
         members.put("javaVersion", createNumber(definition.javaVersion()));
         members.put("serverMods", createModArray(pack.serverMods()));
+        if (!pack.leftOutMods().isEmpty()) {
+            members.put("leftOutMods", createModArray(pack.leftOutMods()));
+        }
         members.put("bothSidesMods", createModArray(definition.bothSidesMods()));
         members.put("worldTypes", new JsonArray(definition.ownWorldTypes().stream()
                 .<JsonValue>map(worldType -> new JsonString(worldType.settingsName()))
@@ -106,7 +109,12 @@ final class StoredPackConverter {
                             requireText(memory, "lowMemoryWarning"),
                             requireInt(memory, "containerOverheadGigabytes")),
                     ((JsonBoolean) requireValue(packObject, "hasVoiceChat")).value());
-            return Optional.of(new ResolvedPack(definition, readMods(packObject, "serverMods"), List.of()));
+            return Optional.of(new ResolvedPack(
+                    definition,
+                    readMods(packObject, "serverMods"),
+                    List.of(),
+                    packObject.getValue("leftOutMods").isPresent()
+                            ? readMods(packObject, "leftOutMods") : List.of()));
         } catch (final RuntimeException missingOrWrongValue) {
             // Any missing value, wrong type or impossible number: the caller says which file.
             return Optional.empty();

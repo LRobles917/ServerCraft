@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
@@ -118,17 +119,69 @@ class PackResolutionServiceTest {
     }
 
     @Test
-    void aPackWithoutServerFilesSaysSo(@TempDir final Path instanceDirectory) throws IOException {
-        InstanceFixtures.writeOtherPack(instanceDirectory, "");
+    void aPackWithoutServerFilesGetsEveryModSortedForABuild(@TempDir final Path instanceDirectory)
+            throws IOException {
+        InstanceFixtures.writeOwnProfile(instanceDirectory);
+
+        final ResolvedPack pack = resolutionWithJava(OperationResult.success(21))
+                .resolvePack(Optional.of(instanceDirectory)).getValue();
+
+        assertTrue(pack.definition().serverFiles().isUnbuilt());
+        assertTrue(pack.definition().isOwnProfile());
+        assertEquals(List.of("Big Machines", "Machine Library", "Tagged For Players"),
+                pack.withConfirmedSides(Map.of(4, ModSide.BOTH)).serverMods().stream()
+                        .map(ModReference::displayName).toList());
+        assertEquals(List.of("Shiny Shaders", "Tagged For Players"),
+                pack.leftOutMods().stream().map(ModReference::displayName).toList());
+        assertEquals(List.of(), pack.unknownMods());
+    }
+
+    @Test
+    void theReviewGivesAReasonForEachModWithTheUncertainOnesFirst(@TempDir final Path instanceDirectory)
+            throws IOException {
+        InstanceFixtures.writeOwnProfile(instanceDirectory);
+
+        final ModReview review = resolutionWithJava(OperationResult.success(21))
+                .createModReview(instanceDirectory).getValue();
+
+        assertTrue(review.isForBuild());
+        assertEquals(List.of(
+                "Big Machines BOTH NOTHING_KNOWN",
+                "Tagged For Players CLIENT CLIENT_TAG",
+                "Shiny Shaders CLIENT JAR",
+                "Machine Library BOTH CURSEFORGE_TAGS"),
+                review.suggestions().stream().map(suggestion -> suggestion.mod().displayName() + " "
+                        + suggestion.side() + " " + suggestion.reason()).toList());
+        // Settled or changed answers are kept; what was sure and left alone isn't.
+        assertEquals(Map.of(1, ModSide.BOTH, 3, ModSide.CLIENT, 4, ModSide.CLIENT), review.findAnswersToKeep(
+                Map.of(1, ModSide.BOTH, 2, ModSide.CLIENT, 3, ModSide.CLIENT, 4, ModSide.CLIENT)));
+    }
+
+    @Test
+    void theImagesListAndTheOwnersAnswersAreUsed(
+            @TempDir final Path instanceDirectory, @TempDir final Path configDirectory)
+            throws IOException {
+        InstanceFixtures.writeOwnProfile(instanceDirectory);
         final Path instanceFile = instanceDirectory.resolve("minecraftinstance.json");
         Files.writeString(instanceFile, Files.readString(instanceFile)
-                .replace("\"serverPackFileId\": 10215995, \"alternateFileId\": 5", "\"serverPackFileId\": 0"));
+                .replace("mc-mods/big-machines", "mc-mods/appleskin"));
+        final ModClassificationService modClassificationService =
+                ModClassificationService.createForConfigDirectory(configDirectory);
+        assertTrue(modClassificationService.saveOwnerSides(Map.of(2, ModSide.SERVER)).isSuccess());
 
-        final OperationResult<ResolvedPack> packResult =
-                resolutionWithJava(OperationResult.success(21)).resolvePack(Optional.of(instanceDirectory));
+        final List<SideSuggestion> suggestions = new PackResolutionService(
+                modClassificationService, minecraftVersion -> OperationResult.success(21))
+                .createModReview(instanceDirectory).getValue().suggestions();
 
-        assertEquals("No server files for this pack", packResult.getError().getErrorTitle());
-        assertTrue(packResult.getError().getErrorMessage().contains("Ambient Odyssey"));
+        assertEquals(SideReason.IMAGE_LIST, findSuggestion(suggestions, 1).reason());
+        assertEquals(ModSide.CLIENT, findSuggestion(suggestions, 1).side());
+        assertEquals(SideReason.OWNER, findSuggestion(suggestions, 2).reason());
+        assertEquals(ModSide.SERVER, findSuggestion(suggestions, 2).side());
+    }
+
+    private static SideSuggestion findSuggestion(final List<SideSuggestion> suggestions, final int projectId) {
+        return suggestions.stream()
+                .filter(suggestion -> suggestion.mod().projectId() == projectId).findFirst().orElseThrow();
     }
 
     @Test

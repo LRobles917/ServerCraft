@@ -96,6 +96,16 @@ needs it, the other 15 loaded without harm.
 What this doesn't show: whether leaving a mod out stops a client from joining. Armor Auto Swap did
 that in Vault Hunters, so the owner still has to be able to change any suggestion.
 
+**What ServerCraft's suggestions do with this (#43),** compared with the authors' own choice:
+
+| Pack | Same choice | Author ships, suggested to leave out | Author leaves out, suggested to ship |
+| --- | --- | --- | --- |
+| Ambient Odyssey 1.8.1 | 500 of 523 | 12 | 11 |
+| Vault Hunters 4.0.3 | 146 of 162 | 16 | 0 |
+
+**A missing library** ends the server with exit code 0 and no failure line, on NeoForge 1.21.1 and
+Forge 1.18.2 alike. The log has `Mod ID: 'x', Requested by: 'y', … Actual version: '[MISSING]'`.
+
 ## What this changes in other issues
 
 - **#40:** the loader table above. The memory cap becomes heap + 3 GB for big packs.

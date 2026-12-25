@@ -238,11 +238,27 @@
     -fx-text-fill: -sc-problem-text;
 }
 
-.mod-sides-list,
-.mod-sides-list > .viewport {
+/* The mods of a pack and where each goes (#43). */
+.mod-review-list {
+    -fx-background-color: -sc-border, -sc-surface;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 8, 7;
+    -fx-padding: 2;
+}
+
+.mod-review-list .list-cell {
     -fx-background-color: transparent;
-    -fx-background-insets: 0;
+    -fx-padding: 4 10 4 10;
+}
+
+.mod-review-list .list-cell:filled:hover {
+    -fx-background-color: -sc-hover;
+}
+
+.mod-review-list .check-problem {
+    -fx-background-color: transparent;
     -fx-padding: 0;
+    -fx-font-size: 12px;
 }
 
 /* "This server" and "This PC" (#42): two parts of one form, so no boxed tab pane. */

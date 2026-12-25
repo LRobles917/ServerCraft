@@ -252,7 +252,8 @@ public final class HeadlessMain {
         }
         profilePackService.findInstanceChange(activeProfile).ifPresent(change -> output.println(
                 "note: " + change.describe(resolvedPack)
-                        + (change.canApply() ? " Apply it in the window, before the next start." : "")));
+                        + (change.canApply() || change.needsRebuild()
+                                ? " Apply it in the window, before the next start." : "")));
         final OperationResult<MemoryAllocation> memoryResult = new StartPreparationService(
                 hostPaths,
                 new ComposeWriterService(isLinux()),
@@ -271,7 +272,7 @@ public final class HeadlessMain {
         final OperationResult<Path> zipResult = keyResult.isFailure()
                 ? OperationResult.failure(keyResult.getError())
                 : keyResult.flatMap(storedKey -> new CurseForgeFileService(storedKey)
-                        .ensureServerFilesZip(pack, hostPaths.serverCacheDirectory()));
+                        .ensureServerFilesZip(pack, hostPaths));
         if (zipResult.isFailure()) {
             printError(output, zipResult.getError());
             return 1;

@@ -1,5 +1,6 @@
 package io.github.lrobles917.servercraft.instance;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalInt;
@@ -12,6 +13,7 @@ import io.github.lrobles917.servercraft.pack.ModReference;
  * loader, and the mods added on top of the pack (each with its numeric project and file
  * IDs — slugs can never be resolved with this API key).
  *
+ * @param directory                  the instance's folder
  * @param packProjectId              the pack's CurseForge project ID; 0 for a profile the
  *                                   owner put together
  * @param packFileId                 the pack's CurseForge file ID; 0 for such a profile
@@ -26,8 +28,10 @@ import io.github.lrobles917.servercraft.pack.ModReference;
  * @param hasVoiceChat               true when Simple Voice Chat is installed
  * @param addedMods                  enabled mods that aren't the pack's own, by project ID;
  *                                   resource packs and shaders are left out
+ * @param installedMods              every enabled mod, the pack's own and the added ones
  */
 public record InstanceInfo(
+        Path directory,
         int packProjectId,
         int packFileId,
         OptionalInt serverFilesFileId,
@@ -38,9 +42,11 @@ public record InstanceInfo(
         String modLoaderVersion,
         OptionalInt recommendedMemoryMegabytes,
         boolean hasVoiceChat,
-        List<ModReference> addedMods) {
+        List<ModReference> addedMods,
+        List<InstalledMod> installedMods) {
 
     public InstanceInfo {
+        Objects.requireNonNull(directory, "directory");
         Objects.requireNonNull(serverFilesFileId, "serverFilesFileId");
         Objects.requireNonNull(packName, "packName");
         Objects.requireNonNull(packVersion, "packVersion");
@@ -49,5 +55,6 @@ public record InstanceInfo(
         Objects.requireNonNull(modLoaderVersion, "modLoaderVersion");
         Objects.requireNonNull(recommendedMemoryMegabytes, "recommendedMemoryMegabytes");
         addedMods = List.copyOf(addedMods);
+        installedMods = List.copyOf(installedMods);
     }
 }

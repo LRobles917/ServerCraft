@@ -86,7 +86,7 @@ class ProfilePackServiceTest {
         final OperationResult<ServerProfile> packResult =
                 profileStore.loadActiveProfile().flatMap(profilePackService::ensurePack);
 
-        assertEquals("Mods need classifying", packResult.getError().getErrorTitle());
+        assertEquals("Mods need sorting", packResult.getError().getErrorTitle());
         assertEquals(Optional.empty(), profileStore.loadActiveProfile().getValue().pack());
     }
 
@@ -104,7 +104,7 @@ class ProfilePackServiceTest {
         assertTrue(change.canApply());
         assertEquals("Mods changed in your CurseForge instance: updated Carry On; new, for you to sort: Mystery Mod.",
                 change.describe(server.pack().orElseThrow()));
-        assertEquals("Mods need classifying",
+        assertEquals("Mods need sorting",
                 profilePackService.applyInstanceChange(server).getError().getErrorTitle());
         assertEquals(server, profileStore.loadActiveProfile().getValue(), "nothing changes until it is applied");
 

@@ -18,6 +18,7 @@ import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.ModReference;
 import io.github.lrobles917.servercraft.pack.ModSide;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
+import io.github.lrobles917.servercraft.pack.ServerFiles;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.profile.ServerProfile;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
@@ -125,7 +126,7 @@ class SetupServiceTest {
                 .saveSetup(settingsWith(Optional.of(instanceDirectory)), "test-key");
 
         assertTrue(saveResult.isFailure());
-        assertEquals("Mods need classifying", saveResult.getError().getErrorTitle());
+        assertEquals("Mods need sorting", saveResult.getError().getErrorTitle());
         assertTrue(saveResult.getError().getErrorMessage().contains("Mystery Mod"));
         assertFalse(Files.exists(configDirectory.resolve("servercraft/host.json")),
                 "a refused save changes nothing");
@@ -143,9 +144,9 @@ class SetupServiceTest {
         final AppPathsService appPaths =
                 appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
         final SetupService setupService = new SetupService(appPaths, true, SetupTarget.firstServer());
-        assertEquals(List.of("Pretty Tooltips", "Mystery Mod"),
-                setupService.findUnknownMods(Optional.of(instanceDirectory)).getValue().stream()
-                        .map(ModReference::displayName).toList());
+        assertEquals(List.of("Mystery Mod", "Pretty Tooltips"),
+                setupService.findModsToReview(Optional.of(instanceDirectory)).getValue().suggestions().stream()
+                        .map(suggestion -> suggestion.mod().displayName()).toList());
 
         assertTrue(setupService.saveModSides(Map.of(888888, ModSide.CLIENT, 999999, ModSide.BOTH)).isSuccess());
 
@@ -387,7 +388,7 @@ class SetupServiceTest {
                 setupService.checkPack(Optional.of(instanceDirectory)).getValue().summary());
         assertEquals(new PackChoice(Optional.of(instanceDirectory), "Ambient Odyssey 1.8.1"),
                 setupService.getCurrentPackChoice(serverBefore));
-        assertEquals(List.of(), setupService.findUnknownMods(Optional.of(instanceDirectory)).getValue());
+        assertEquals(List.of(), setupService.findModsToReview(Optional.of(instanceDirectory)).getValue().suggestions());
         assertTrue(setupService.saveSetup(serverBefore.settings(), "").isSuccess());
         assertEquals(serverBefore, setupService.loadServer().getValue());
     }
@@ -451,5 +452,46 @@ class SetupServiceTest {
         } catch (final IOException readException) {
             throw new IllegalStateException("cannot read " + file, readException);
         }
+    }
+
+    @Test
+    void anOwnProfileIsOnlyBuiltOnceEveryModIsConfirmed(
+            @TempDir final Path homeDirectory, @TempDir final Path configDirectory,
+            @TempDir final Path dataDirectory, @TempDir final Path cacheDirectory,
+            @TempDir final Path instanceDirectory) throws IOException {
+        InstanceFixtures.writeOwnProfile(instanceDirectory);
+        final AppPathsService appPaths = appPathsAt(homeDirectory, configDirectory, dataDirectory, cacheDirectory);
+        final ModClassificationService modClassificationService =
+                ModClassificationService.createForConfigDirectory(appPaths.getConfigDirectory());
+        final SetupService setupService = new SetupService(appPaths, true, SetupTarget.firstServer(),
+                new InstanceFinderService(homeDirectory.resolve("storage.json"), List.of()), modClassificationService,
+                new PackResolutionService(modClassificationService, minecraftVersion -> OperationResult.success(21)));
+        final ServerSettings settings = settingsWith(Optional.of(instanceDirectory));
+
+        assertTrue(setupService.checkPack(Optional.of(instanceDirectory)).getValue().summary()
+                .contains("4 mods. You put this profile together, so ServerCraft builds its server files."));
+        final OperationResult<String> unconfirmedSave =
+                setupService.saveSetup("", settings, "test-key", "", false, Map.of(1, ModSide.BOTH));
+        assertEquals("Mods need sorting", unconfirmedSave.getError().getErrorTitle());
+        assertFalse(Files.exists(appPaths.getDataDirectory().resolve("built-server-files")));
+        assertFalse(Files.exists(appPaths.getConfigDirectory().resolve("host.json")));
+
+        final OperationResult<String> saveResult = setupService.saveSetup("", settings, "test-key", "", false,
+                Map.of(1, ModSide.BOTH, 2, ModSide.CLIENT, 3, ModSide.BOTH, 4, ModSide.CLIENT));
+
+        assertTrue(saveResult.isSuccess(), () -> saveResult.getError().toString());
+        assertTrue(saveResult.getValue().contains("2 mods on the server, 2 left out."), saveResult.getValue());
+        final ServerProfile server = setupService.loadServer().getValue();
+        final ServerFiles serverFiles = server.pack().orElseThrow().definition().serverFiles();
+        assertEquals(2, server.pack().orElseThrow().leftOutMods().size());
+        final String composeContent = read(appPaths.getDataDirectory().resolve("compose.yaml"));
+        assertTrue(composeContent.contains("/built-server-files/" + serverFiles.sha1().orElseThrow()
+                + "/server-files.zip:/packs/server-files.zip:ro,Z"), composeContent);
+        assertFalse(composeContent.contains("CURSEFORGE_FILES"), composeContent);
+        // Saving other settings later asks nothing and builds nothing.
+        assertEquals(List.of(),
+                setupService.findModsToReview(Optional.of(instanceDirectory)).getValue().suggestions());
+        assertTrue(setupService.saveSetup(settings, "").isSuccess());
+        assertEquals(serverFiles, setupService.loadServer().getValue().getPackDefinition().serverFiles());
     }
 }

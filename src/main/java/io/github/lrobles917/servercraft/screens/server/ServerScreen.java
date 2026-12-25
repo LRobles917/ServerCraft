@@ -1,6 +1,7 @@
 package io.github.lrobles917.servercraft.screens.server;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -49,12 +50,17 @@ import io.github.lrobles917.servercraft.server.ServerRuntimeState;
 import io.github.lrobles917.servercraft.server.ServerStatusDetail;
 import io.github.lrobles917.servercraft.server.ServerStatusService;
 import io.github.lrobles917.servercraft.server.ServerSwapService;
+import io.github.lrobles917.servercraft.server.StartFailure;
+import io.github.lrobles917.servercraft.server.StartFailureService;
 import io.github.lrobles917.servercraft.server.StartPreparationService;
 import io.github.lrobles917.servercraft.server.SwapQuestion;
 import io.github.lrobles917.servercraft.server.VoiceChatAddressService;
+import io.github.lrobles917.servercraft.server.WorldFolderService;
+import io.github.lrobles917.servercraft.serverfiles.ServerRebuildService;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
+import io.github.lrobles917.servercraft.ui.ServerRebuildFlow;
 import io.github.lrobles917.servercraft.ui.ThemeSwitcher;
 import javafx.animation.KeyFrame;
 import javafx.animation.PauseTransition;
@@ -124,6 +130,8 @@ public final class ServerScreen extends Screen {
     private final MemoryControl memoryControl;
     private final InstanceChangeControl instanceChangeControl;
     private final ProfilePackService profilePackService;
+    private final ServerRebuildService rebuildService;
+    private final StartFailureService startFailureService = new StartFailureService();
     private final BootStartService bootStartService;
     private final CheckBox bootStartCheckBox;
 
@@ -156,6 +164,8 @@ public final class ServerScreen extends Screen {
     private boolean isTunnelConfigured;
     /** What Start or a switch is doing; blank when neither is. */
     private String busyText = "";
+    /** The log since Start, until the server runs, to find the mod behind a failed start (#43). */
+    private Optional<List<String>> startLog = Optional.empty();
     /** The server a switch stopped, until the new one runs. */
     private Optional<ServerProfile> stoppedServer = Optional.empty();
 
@@ -205,7 +215,14 @@ public final class ServerScreen extends Screen {
                 new InstanceChangeService(profileStore, appPaths.getConfigDirectory()),
                 backgroundTaskRunner,
                 errorReporter,
-                this::appendToLog);
+                this::appendToLog,
+                this::rebuildServer);
+        this.rebuildService = ServerRebuildService.createFor(
+                appPaths,
+                WorldFolderService.createFor(commandRunner, runtimeService),
+                () -> runtimeService.detectRuntime().flatMap(detection -> new ContainerCommandService(
+                        commandRunner, detection.composeCommand(), appPaths.getDataDirectory().resolve("compose.yaml"))
+                        .isContainerRunning()));
         this.bootStartService = BootStartService.forCurrentSystem(appPaths.getLogDirectory(), commandRunner);
         this.bootStartCheckBox = new CheckBox(bootStartService.getPlatform().getSwitchLabel());
     }
@@ -218,8 +235,10 @@ public final class ServerScreen extends Screen {
         consoleField.setPromptText("Console command, e.g. list or say hello");
         settingsButton.setOnAction(ignoredEvent -> navigation.openSettings().run());
         startButton.setOnAction(ignoredEvent -> startServer());
-        stopButton.setOnAction(ignoredEvent ->
-                runCommand(() -> containerCommands().stopServer(), ignoredStop -> refreshStatus()));
+        stopButton.setOnAction(ignoredEvent -> {
+            startLog = Optional.empty();
+            runCommand(() -> containerCommands().stopServer(), ignoredStop -> refreshStatus());
+        });
         restartButton.setOnAction(ignoredEvent ->
                 runCommand(() -> containerCommands().restartServer(), ignoredRestart -> refreshStatus()));
         sendConsoleButton.setOnAction(ignoredEvent -> sendConsoleCommand());
@@ -666,6 +685,7 @@ public final class ServerScreen extends Screen {
                 case UNAVAILABLE -> STATUS_PROBLEM_STYLE;
             });
             if (status.state() == ServerRuntimeState.RUNNING) {
+                startLog = Optional.empty();
                 stoppedServer = Optional.empty();
                 switchBackRow.setVisible(false);
             }
@@ -825,7 +845,7 @@ public final class ServerScreen extends Screen {
                 return OperationResult.failure(keyResult.getError());
             }
             final OperationResult<Path> zipResult = new CurseForgeFileService(keyResult.getValue())
-                    .ensureServerFilesZip(pack.definition(), hostPaths.serverCacheDirectory());
+                    .ensureServerFilesZip(pack.definition(), hostPaths);
             if (zipResult.isFailure()) {
                 return OperationResult.failure(zipResult.getError());
             }
@@ -859,6 +879,8 @@ public final class ServerScreen extends Screen {
             if (startResult.isFailure()) {
                 errorReporter.reportError(startResult.getError());
             } else {
+                startLog = pack.definition().serverFiles().isBuiltHere()
+                        ? Optional.of(new ArrayList<>()) : Optional.empty();
                 final MemoryAllocation memory = startResult.getValue().memory();
                 appendToLog("[ServerCraft] Starting with " + memory.gigabytes()
                         + " GB of RAM (" + memory.reason() + ").");
@@ -871,6 +893,90 @@ public final class ServerScreen extends Screen {
             setBusy("");
             startLogTailer();
         });
+    }
+
+    /** Shows the mods of a server whose files were built here, and builds them again (#43). */
+    private void rebuildServer(final String serverId) {
+        new ServerRebuildFlow(rebuildService, backgroundTaskRunner, errorReporter).startRebuild(
+                serverId, titleLabel.getScene().getWindow(), this::setBusy, rebuiltText -> {
+                    appendToLog("[ServerCraft] " + rebuiltText
+                            + " They are put in place the next time you press Start.");
+                    instanceChangeControl.refresh();
+                });
+    }
+
+    /**
+     * Watches a start of server files ServerCraft built: one mod in the wrong place is
+     * enough to stop it, and the log then says which (#43).
+     */
+    private void watchStart(final String logLine) {
+        if (startLog.isEmpty()) {
+            return;
+        }
+        final List<String> logLines = startLog.get();
+        logLines.add(logLine);
+        if (logLines.size() > MAXIMUM_LOG_LINES) {
+            logLines.removeFirst();
+        }
+        if (startFailureService.isServerEndedLine(logLine)) {
+            startLog = Optional.empty();
+            explainFailedStart(List.copyOf(logLines));
+        }
+    }
+
+    private void explainFailedStart(final List<String> logLines) {
+        backgroundTaskRunner.runInBackground(() -> runSafely(() -> profileStore.loadActiveProfile()
+                .map(server -> new FailedStart(server, startFailureService.diagnose(
+                        logLines,
+                        server.pack().orElseThrow(),
+                        profileStore.getHostPaths(server)
+                                .getServerFilesZip(server.getPackDefinition().serverFiles()),
+                        rebuildService.findLeftOutJars(server.id()))))), failureResult -> {
+                            if (failureResult.isFailure()) {
+                                errorReporter.reportError(failureResult.getError());
+                                return;
+                            }
+                            final FailedStart failedStart = failureResult.getValue();
+                            failedStart.failure().ifPresentOrElse(
+                                    failure -> offerFix(failedStart.server(), failure),
+                                    () -> appendToLog("[ServerCraft] The server stopped before it was ready."
+                                            + " The lines above say why; press Stop to end the attempts."));
+                        });
+    }
+
+    /** A start that failed: the server and what the log says about it. */
+    private record FailedStart(ServerProfile server, Optional<StartFailure> failure) {
+    }
+
+    private void offerFix(final ServerProfile server, final StartFailure failure) {
+        appendToLog("[ServerCraft] The server couldn't start. " + failure.explanation());
+        final Alert fixDialog = new Alert(Alert.AlertType.CONFIRMATION);
+        fixDialog.initOwner(titleLabel.getScene().getWindow());
+        fixDialog.setTitle("The server couldn't start");
+        fixDialog.setHeaderText(failure.explanation());
+        fixDialog.setContentText(failure.fix() == StartFailure.Fix.LEAVE_OUT
+                ? "ServerCraft can take it off the server. It stays in your own game."
+                : "ServerCraft can put it on the server from your instance.");
+        final ButtonType fixButtonType = new ButtonType(
+                failure.fix().getButtonText(), ButtonBar.ButtonData.OK_DONE);
+        fixDialog.getButtonTypes().setAll(fixButtonType, ButtonType.CANCEL);
+        if (fixDialog.showAndWait().filter(answer -> answer == fixButtonType).isEmpty()) {
+            appendToLog("[ServerCraft] Nothing was changed. Press Stop, or the server keeps trying to start.");
+            return;
+        }
+        setBusy("changing the mods");
+        backgroundTaskRunner.runInBackground(() -> runSafely(() -> containerCommands().stopServer()
+                .flatMap(ignoredStop -> failure.fix() == StartFailure.Fix.LEAVE_OUT
+                        ? rebuildService.leaveOutMods(server.id(), failure.mods())
+                        : rebuildService.putBackMods(server.id(), failure.mods()))), fixResult -> {
+                            setBusy("");
+                            if (fixResult.isFailure()) {
+                                errorReporter.reportError(fixResult.getError());
+                                return;
+                            }
+                            appendToLog("[ServerCraft] " + fixResult.getValue());
+                            startServer();
+                        });
     }
 
     private static UserFacingError preflightBlockedError(final PreflightReport report) {
@@ -972,7 +1078,7 @@ public final class ServerScreen extends Screen {
     private void startLogTailer() {
         closeLogTailer();
         final OperationResult<ServerLogTailer> tailerResult =
-                containerCommands().followServerLog(this::appendToLog);
+                containerCommands().followServerLog(this::showServerLogLine);
         if (tailerResult.isSuccess()) {
             logTailer = tailerResult.getValue();
         }
@@ -983,6 +1089,13 @@ public final class ServerScreen extends Screen {
             logTailer.close();
             logTailer = null;
         }
+    }
+
+    private void showServerLogLine(final String logLine) {
+        javafx.application.Platform.runLater(() -> {
+            appendToLog(logLine);
+            watchStart(logLine);
+        });
     }
 
     private void appendToLog(final String logLine) {

@@ -83,7 +83,7 @@ class GeneratedServerFilesIntegrationTest {
                 .resolve("server-files.zip");
         if (Files.isRegularFile(cachedZip)) {
             final OperationResult<Path> zipResult = new CurseForgeFileService("unused-for-a-cached-file")
-                    .ensureServerFilesZip(pack.definition(), hostPaths.serverCacheDirectory());
+                    .ensureServerFilesZip(pack.definition(), hostPaths);
             assertTrue(zipResult.isSuccess(), () -> zipResult.isFailure()
                     ? zipResult.getError().toString() : "unexpected failure");
         }

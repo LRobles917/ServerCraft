@@ -46,8 +46,8 @@ You don't need to install Java or the modpack to host. Starting the server accep
 ## What it does
 
 - Downloads the pack's official server files and runs them in a container.
-- Runs Vault Hunters out of the box, or another pack you installed with CurseForge, if its
-  author publishes server files.
+- Runs Vault Hunters out of the box, or any other pack or profile you have in CurseForge. If
+  the author publishes no server files, ServerCraft builds them from your copy.
 - Starts and stops the server, with a live log and a console.
 - Keeps several servers, each with its own world and pack, and swaps between them at the
   same address.

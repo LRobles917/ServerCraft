@@ -4,15 +4,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import io.github.lrobles917.servercraft.core.OperationResult;
+import io.github.lrobles917.servercraft.instance.InstanceFixtures;
 import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.ModSide;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.pack.ResolvedPack;
+import io.github.lrobles917.servercraft.pack.ServerFiles;
 import io.github.lrobles917.servercraft.profile.ServerProfile;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.TunnelAddresses;
@@ -67,5 +71,21 @@ class JoinTextServiceTest {
         assertFalse(joinText.contains("Carry On"), joinText);
         assertTrue(joinText.contains("Armor Auto Swap"), joinText);
         assertTrue(joinText.endsWith("Address: only from the same network as the server\n"), joinText);
+    }
+
+    @Test
+    void anOwnProfileIsSentAsAFileAndItsModsAreNotListed(@TempDir final Path instanceDirectory) throws IOException {
+        InstanceFixtures.writeOwnProfile(instanceDirectory);
+        final ResolvedPack ownPack = new PackResolutionService(
+                new ModClassificationService(), minecraftVersion -> OperationResult.success(21))
+                .resolvePack(Optional.of(instanceDirectory)).getValue()
+                .withServerFiles(ServerFiles.createBuilt("abc", 3));
+
+        final String joinText = new JoinTextService(new ModClassificationService())
+                .createJoinText(serverWith(TunnelAddresses.none()).withPack(ownPack)).getValue();
+
+        assertTrue(joinText.contains("Pack: My mix, which I put together. I'll send you its file."), joinText);
+        assertFalse(joinText.contains("curseforge.com"), joinText);
+        assertFalse(joinText.contains("Big Machines"), joinText);
     }
 }

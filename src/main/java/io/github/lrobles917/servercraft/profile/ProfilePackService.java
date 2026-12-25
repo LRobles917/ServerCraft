@@ -11,6 +11,7 @@ import java.util.stream.Collectors;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.core.UserFacingError;
+import io.github.lrobles917.servercraft.instance.InstalledMod;
 import io.github.lrobles917.servercraft.instance.InstanceInfo;
 import io.github.lrobles917.servercraft.instance.InstanceReaderService;
 import io.github.lrobles917.servercraft.pack.ModReference;
@@ -52,6 +53,7 @@ public final class ProfilePackService implements Service {
         }
         return packResolutionService.resolvePack(profile.settings().instanceDirectory())
                 .flatMap(ProfilePackService::requireSortedMods)
+                .flatMap(ProfilePackService::requireServerFiles)
                 .flatMap(pack -> storePack(profile, pack));
     }
 
@@ -75,11 +77,12 @@ public final class ProfilePackService implements Service {
             return Optional.empty();
         }
         final InstanceInfo instance = instanceResult.getValue();
+        if (storedDefinition.serverFiles().isBuiltHere()) {
+            return findChangeForBuiltFiles(storedPack, instance);
+        }
         if (instance.packProjectId() != storedDefinition.packProjectId()
                 || instance.packFileId() != storedDefinition.packFileId()) {
-            return Optional.of(new InstanceChange(
-                    Optional.of((instance.packName() + " " + instance.packVersion()).trim()),
-                    List.of(), List.of(), List.of(), List.of(), Optional.empty()));
+            return Optional.of(createOtherPackChange((instance.packName() + " " + instance.packVersion()).trim()));
         }
         final OperationResult<ResolvedPack> currentResult =
                 packResolutionService.resolveInstance(instance, storedDefinition.javaVersion());
@@ -103,9 +106,57 @@ public final class ProfilePackService implements Service {
                         .filter(mod -> !currentMods.containsKey(mod.projectId()))
                         .toList(),
                 // Only the mods change: the rest stays exactly as it was chosen.
-                Optional.of(new ResolvedPack(storedDefinition, currentPack.serverMods(), currentPack.unknownMods())));
+                Optional.of(new ResolvedPack(storedDefinition, currentPack.serverMods(), currentPack.unknownMods())),
+                false);
         return change.unsortedMods().isEmpty() && change.addedMods().isEmpty()
                 && change.updatedMods().isEmpty() && change.removedMods().isEmpty()
+                ? Optional.empty()
+                : Optional.of(change);
+    }
+
+    private static InstanceChange createOtherPackChange(final String otherPackName) {
+        return new InstanceChange(
+                Optional.of(otherPackName), List.of(), List.of(), List.of(), List.of(), Optional.empty(), false);
+    }
+
+    /**
+     * Compares only the IDs: opening every jar to sort it again waits until the owner asks
+     * for a rebuild (#43).
+     */
+    private static Optional<InstanceChange> findChangeForBuiltFiles(
+            final ResolvedPack storedPack, final InstanceInfo instance) {
+        final PackDefinition storedDefinition = storedPack.definition();
+        if (instance.packProjectId() != storedDefinition.packProjectId()
+                || instance.packFileId() != storedDefinition.packFileId()) {
+            return Optional.of(createOtherPackChange((instance.packName() + " " + instance.packVersion()).trim()));
+        }
+        if (!instance.minecraftVersion().equals(storedDefinition.minecraftVersion())
+                || instance.modLoader() != storedDefinition.modLoader()) {
+            return Optional.of(createOtherPackChange(instance.packName() + " on Minecraft "
+                    + instance.minecraftVersion() + " with " + instance.modLoader().getDisplayName()));
+        }
+        final Map<Integer, ModReference> serverMods = indexByProject(storedPack.serverMods());
+        final Map<Integer, ModReference> leftOutMods = indexByProject(storedPack.leftOutMods());
+        final List<ModReference> installedMods =
+                instance.installedMods().stream().map(InstalledMod::reference).toList();
+        final Map<Integer, ModReference> installedById = indexByProject(installedMods);
+        final InstanceChange change = new InstanceChange(
+                Optional.empty(),
+                installedMods.stream()
+                        .filter(mod -> !serverMods.containsKey(mod.projectId())
+                                && !leftOutMods.containsKey(mod.projectId()))
+                        .toList(),
+                List.of(),
+                installedMods.stream()
+                        .filter(mod -> serverMods.containsKey(mod.projectId())
+                                && serverMods.get(mod.projectId()).fileId() != mod.fileId())
+                        .toList(),
+                storedPack.serverMods().stream()
+                        .filter(mod -> !installedById.containsKey(mod.projectId()))
+                        .toList(),
+                Optional.empty(),
+                true);
+        return change.unsortedMods().isEmpty() && change.updatedMods().isEmpty() && change.removedMods().isEmpty()
                 ? Optional.empty()
                 : Optional.of(change);
     }
@@ -137,6 +188,17 @@ public final class ProfilePackService implements Service {
         return profileStore.isConfigured()
                 ? profileStore.saveProfile(updatedProfile).map(ignoredSave -> updatedProfile)
                 : OperationResult.success(updatedProfile);
+    }
+
+    private static OperationResult<ResolvedPack> requireServerFiles(final ResolvedPack pack) {
+        return pack.definition().serverFiles().isUnbuilt()
+                ? OperationResult.failure(new UserFacingError(
+                        "This server has no server files yet",
+                        "The author of " + pack.definition().packName() + " publishes none,"
+                                + " so ServerCraft builds them.",
+                        "",
+                        "Open Settings in ServerCraft and save once; it shows you the list of mods first."))
+                : OperationResult.success(pack);
     }
 
     private static OperationResult<ResolvedPack> requireSortedMods(final ResolvedPack pack) {

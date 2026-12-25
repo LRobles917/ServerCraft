@@ -14,7 +14,7 @@ import io.github.lrobles917.servercraft.settings.WorldType;
  *
  * @param packProjectId    the pack's CurseForge project ID
  * @param packFileId       the pack's CurseForge file ID (the client pack file)
- * @param serverFiles      the pack author's official server files
+ * @param serverFiles      the pack author's official server files, or the ones built here
  * @param packName         the pack's name, e.g. "Vault Hunters Third Edition Remastered"
  * @param packVersion      the pack's version, e.g. "4.0.3"
  * @param minecraftVersion the Minecraft version the pack runs
@@ -53,6 +53,56 @@ public record PackDefinition(
         bothSidesMods = List.copyOf(bothSidesMods);
         ownWorldTypes = List.copyOf(ownWorldTypes);
         Objects.requireNonNull(memoryGuidance, "memoryGuidance");
+    }
+
+    /**
+     * @param newServerFiles the zip to run instead
+     * @return the same pack with those server files
+     */
+    public PackDefinition withServerFiles(final ServerFiles newServerFiles) {
+        return new PackDefinition(packProjectId, packFileId, newServerFiles, packName, packVersion, minecraftVersion,
+                modLoader, modLoaderVersion, javaVersion, bothSidesMods, ownWorldTypes, memoryGuidance, hasVoiceChat);
+    }
+
+    /**
+     * @param newBothSidesMods the mods players add to the pack themselves
+     * @return the same pack with those mods
+     */
+    public PackDefinition withBothSidesMods(final List<ModReference> newBothSidesMods) {
+        return new PackDefinition(packProjectId, packFileId, serverFiles, packName, packVersion, minecraftVersion,
+                modLoader, modLoaderVersion, javaVersion, newBothSidesMods, ownWorldTypes, memoryGuidance,
+                hasVoiceChat);
+    }
+
+    /**
+     * @return true for a profile the owner put together, which isn't on CurseForge
+     */
+    public boolean isOwnProfile() {
+        return packProjectId == 0;
+    }
+
+    /**
+     * Profiles the owner put together all have the project ID 0, so those are told apart by
+     * their name.
+     *
+     * @param otherPack another pack
+     * @return true when both are the same pack, in any version
+     */
+    public boolean isSamePackAs(final PackDefinition otherPack) {
+        return packProjectId == otherPack.packProjectId()
+                && (!isOwnProfile() || packName.equals(otherPack.packName()));
+    }
+
+    /**
+     * @param otherPack another pack
+     * @return true when a world made with one can be opened with the other: the same version
+     *         of the same pack, or an own profile on the same Minecraft version and loader
+     */
+    public boolean canShareWorldWith(final PackDefinition otherPack) {
+        return isSamePackAs(otherPack)
+                && packFileId == otherPack.packFileId()
+                && minecraftVersion.equals(otherPack.minecraftVersion())
+                && modLoader == otherPack.modLoader();
     }
 
     /**

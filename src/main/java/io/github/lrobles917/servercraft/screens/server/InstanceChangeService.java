@@ -8,6 +8,7 @@ import java.util.Optional;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.pack.ModClassificationService;
+import io.github.lrobles917.servercraft.pack.ModReview;
 import io.github.lrobles917.servercraft.pack.ModSide;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.profile.InstanceChange;
@@ -21,8 +22,8 @@ import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 public final class InstanceChangeService implements Service {
 
     private final ProfileStoreService profileStore;
-    private final Path ownerModSidesFile;
     private final ModClassificationService modClassificationService;
+    private final PackResolutionService packResolutionService;
     private final ProfilePackService profilePackService;
 
     /**
@@ -48,10 +49,9 @@ public final class InstanceChangeService implements Service {
      */
     public InstanceChangeService(final ProfileStoreService profileStore, final Path configDirectory) {
         this.profileStore = Objects.requireNonNull(profileStore, "profileStore");
-        this.ownerModSidesFile = configDirectory.resolve(ModClassificationService.OWNER_SIDES_FILE_NAME);
-        this.modClassificationService = new ModClassificationService(Optional.of(ownerModSidesFile));
-        this.profilePackService = new ProfilePackService(
-                profileStore, new PackResolutionService(modClassificationService));
+        this.modClassificationService = ModClassificationService.createForConfigDirectory(configDirectory);
+        this.packResolutionService = new PackResolutionService(modClassificationService);
+        this.profilePackService = new ProfilePackService(profileStore, packResolutionService);
     }
 
     /**
@@ -72,10 +72,12 @@ public final class InstanceChangeService implements Service {
     }
 
     /**
-     * @return the file those answers are kept in
+     * @param notice a notice with added mods ServerCraft doesn't know
+     * @return those mods with a suggestion each, or a readable error; never throws
      */
-    public Path getOwnerModSidesFile() {
-        return ownerModSidesFile;
+    public OperationResult<ModReview> createModReview(final Notice notice) {
+        return profileStore.loadProfileById(notice.profileId()).flatMap(profile ->
+                packResolutionService.createModReview(profile.settings().instanceDirectory().orElseThrow()));
     }
 
     /**

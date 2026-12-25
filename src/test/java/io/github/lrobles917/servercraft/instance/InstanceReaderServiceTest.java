@@ -9,7 +9,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.pack.ModLoader;
@@ -121,11 +123,14 @@ class InstanceReaderServiceTest {
                 .readInstance();
 
         assertTrue(instanceResult.isSuccess(), () -> describeFailure(instanceResult));
+        final ModReference extraMod = new ModReference(1, 10, "Extra Mod");
+        final ModReference voiceChat = new ModReference(416089, 40, "Simple Voice Chat");
         assertEquals(new InstanceInfo(
-                1728576, 10183703, OptionalInt.of(10215995), "Ambient Odyssey", "1.8.1", "1.21.1",
+                instanceDirectory, 1728576, 10183703, OptionalInt.of(10215995), "Ambient Odyssey", "1.8.1", "1.21.1",
                 ModLoader.NEOFORGE, "21.1.268", OptionalInt.of(10240), true,
-                List.of(new ModReference(1, 10, "Extra Mod"),
-                        new ModReference(416089, 40, "Simple Voice Chat"))),
+                List.of(extraMod, voiceChat),
+                List.of(new InstalledMod(extraMod, "", Optional.empty(), "", Set.of()),
+                        new InstalledMod(voiceChat, "", Optional.empty(), "", Set.of()))),
                 instanceResult.getValue());
     }
 

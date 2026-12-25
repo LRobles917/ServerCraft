@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicReference;
 
+import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
 import io.github.lrobles917.servercraft.pack.PackDefinition;
@@ -35,6 +36,10 @@ class CurseForgeFileServiceTest {
     private static final byte[] ZIP_BYTES =
             "a small stand-in for a 297 MB server-files zip".getBytes(StandardCharsets.UTF_8);
 
+    private static HostPaths pathsAt(final Path directory) {
+        return new HostPaths(directory, directory, directory.resolve("world"));
+    }
+
     @Test
     void downloadsTheZipByNumericIdAndVerifiesItsSha1(@TempDir final Path cacheDirectory)
             throws Exception {
@@ -46,7 +51,7 @@ class CurseForgeFileServiceTest {
                     new CurseForgeFileService(server.getBaseUri(), "test-key");
 
             final OperationResult<Path> zipResult = service.ensureServerFilesZip(
-                    packWithoutKnownSha1(), cacheDirectory);
+                    packWithoutKnownSha1(), pathsAt(cacheDirectory));
 
             assertTrue(zipResult.isSuccess(), () -> describeFailure(zipResult));
             final Path zipFile = zipResult.getValue();
@@ -72,7 +77,7 @@ class CurseForgeFileServiceTest {
             serverReference.set(server);
 
             final OperationResult<Path> zipResult = new CurseForgeFileService(server.getBaseUri(), "test-key")
-                    .ensureServerFilesZip(packWithoutKnownSha1(), cacheDirectory);
+                    .ensureServerFilesZip(packWithoutKnownSha1(), pathsAt(cacheDirectory));
 
             assertTrue(zipResult.isSuccess(), () -> describeFailure(zipResult));
             assertArrayEquals(ZIP_BYTES, Files.readAllBytes(zipResult.getValue()));
@@ -96,7 +101,7 @@ class CurseForgeFileServiceTest {
                     new CurseForgeFileService(server.getBaseUri(), "test-key");
 
             final OperationResult<Path> zipResult = service.ensureServerFilesZip(
-                    packWithKnownSha1(sha1Hex(ZIP_BYTES)), cacheDirectory);
+                    packWithKnownSha1(sha1Hex(ZIP_BYTES)), pathsAt(cacheDirectory));
 
             assertTrue(zipResult.isSuccess(), () -> describeFailure(zipResult));
             assertEquals(zipFile, zipResult.getValue());
@@ -113,7 +118,7 @@ class CurseForgeFileServiceTest {
                 URI.create("http://127.0.0.1:1"), "test-key");
 
         final OperationResult<Path> zipResult = service.ensureServerFilesZip(
-                packWithKnownSha1(sha1Hex(ZIP_BYTES)), cacheDirectory);
+                packWithKnownSha1(sha1Hex(ZIP_BYTES)), pathsAt(cacheDirectory));
 
         assertTrue(zipResult.isFailure());
         assertEquals("The cached server-files zip is corrupt", zipResult.getError().getErrorTitle());
@@ -130,7 +135,7 @@ class CurseForgeFileServiceTest {
                     new CurseForgeFileService(server.getBaseUri(), "test-key");
 
             final OperationResult<Path> zipResult = service.ensureServerFilesZip(
-                    packWithoutKnownSha1(), cacheDirectory);
+                    packWithoutKnownSha1(), pathsAt(cacheDirectory));
 
             assertTrue(zipResult.isFailure());
             assertEquals("The server-files zip did not arrive intact",
@@ -151,7 +156,7 @@ class CurseForgeFileServiceTest {
                     new CurseForgeFileService(server.getBaseUri(), "a-bad-key");
 
             final OperationResult<Path> zipResult = service.ensureServerFilesZip(
-                    packWithoutKnownSha1(), cacheDirectory);
+                    packWithoutKnownSha1(), pathsAt(cacheDirectory));
 
             assertTrue(zipResult.isFailure());
             assertEquals("The CurseForge API key was refused", zipResult.getError().getErrorTitle());
@@ -205,5 +210,24 @@ class CurseForgeFileServiceTest {
 
     private static String describeFailure(final OperationResult<Path> zipResult) {
         return zipResult.isFailure() ? zipResult.getError().toString() : "unexpected success";
+    }
+
+    @Test
+    void aZipBuiltHereIsCheckedAndNeverDownloaded(@TempDir final Path directory) throws Exception {
+        // An address nothing listens at: any request would fail differently.
+        final CurseForgeFileService service = new CurseForgeFileService(URI.create("http://127.0.0.1:1"), "test-key");
+        final ServerFiles builtFiles = ServerFiles.createBuilt(sha1Hex(ZIP_BYTES), ZIP_BYTES.length);
+        final PackDefinition pack = BuiltInPackSource.getPackDefinition().withServerFiles(builtFiles);
+
+        assertEquals("The server files are missing or damaged",
+                service.ensureServerFilesZip(pack, pathsAt(directory)).getError().getErrorTitle());
+
+        final Path zipFile = pathsAt(directory).getServerFilesZip(builtFiles);
+        Files.createDirectories(zipFile.getParent());
+        Files.write(zipFile, ZIP_BYTES);
+        assertEquals(zipFile, service.ensureServerFilesZip(pack, pathsAt(directory)).getValue());
+
+        Files.writeString(zipFile, "damaged");
+        assertTrue(service.ensureServerFilesZip(pack, pathsAt(directory)).isFailure());
     }
 }

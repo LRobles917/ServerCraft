@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.Objects;
 
+import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.core.UserFacingError;
@@ -26,6 +27,7 @@ import io.github.lrobles917.servercraft.json.JsonString;
 import io.github.lrobles917.servercraft.json.JsonSyntaxException;
 import io.github.lrobles917.servercraft.json.JsonValue;
 import io.github.lrobles917.servercraft.pack.PackDefinition;
+import io.github.lrobles917.servercraft.pack.ServerFiles;
 
 /**
  * Downloads the pack team's official server-files zip by numeric file ID and checks it
@@ -85,16 +87,15 @@ public final class CurseForgeFileService implements Service {
      *
      * @param pack                the pack, carrying the zip's file ID and known
      *                            SHA-1 when ServerCraft has one
-     * @param serverCacheDirectory the per-OS cache directory
+     * @param hostPaths           where this PC keeps the zip
      * @return the verified zip's path, or a readable error; never throws
      */
-    public OperationResult<Path> ensureServerFilesZip(
-            final PackDefinition pack, final Path serverCacheDirectory) {
+    public OperationResult<Path> ensureServerFilesZip(final PackDefinition pack, final HostPaths hostPaths) {
         Objects.requireNonNull(pack, "pack");
-        Objects.requireNonNull(serverCacheDirectory, "serverCacheDirectory");
-        final Path zipFile = serverCacheDirectory.resolve("downloads")
-                .resolve(String.valueOf(pack.serverFiles().fileId()))
-                .resolve("server-files.zip");
+        final Path zipFile = Objects.requireNonNull(hostPaths, "hostPaths").getServerFilesZip(pack.serverFiles());
+        if (pack.serverFiles().isBuiltHere()) {
+            return checkBuiltZip(zipFile, pack.serverFiles());
+        }
         if (Files.isRegularFile(zipFile) && pack.serverFiles().sha1().isPresent()) {
             return verifyExistingFile(zipFile, pack.serverFiles().sha1().get());
         }
@@ -107,6 +108,23 @@ public final class CurseForgeFileService implements Service {
             return verifyExistingFile(zipFile, downloadResult.getValue().sha1());
         }
         return downloadZipFile(zipFile, downloadResult.getValue());
+    }
+
+    /** A zip ServerCraft built (#43) is only checked: nothing can download it again. */
+    private static OperationResult<Path> checkBuiltZip(final Path zipFile, final ServerFiles serverFiles) {
+        try {
+            if (Files.isRegularFile(zipFile)
+                    && serverFiles.sha1().filter(computeSha1(zipFile)::equalsIgnoreCase).isPresent()) {
+                return OperationResult.success(zipFile);
+            }
+        } catch (final IOException unreadableZip) {
+            return OperationResult.failure(UserFacingError.fromUnexpectedThrowable(unreadableZip));
+        }
+        return OperationResult.failure(new UserFacingError(
+                "The server files are missing or damaged",
+                "The server files ServerCraft built for this server can't be used.",
+                zipFile.toString(),
+                ServerFiles.REBUILD_HINT));
     }
 
     /**

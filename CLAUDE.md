@@ -116,7 +116,7 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   - `InstanceReaderService` takes the loader from `baseModLoader.type`, checked against the
     manifest, and the server files from `serverPackFileId`, then `alternateFileId`. Only
     enabled mods count (CurseForge category class 6), so shaders and resource packs never get
-    asked about. A pack without server files is refused until #43.
+    asked about.
   - Every pack but the built-in one starts from its own `server.properties`: difficulty, view
     distance and `WorldType.FROM_PACK` are left out of `compose.yaml` while empty.
   - `InstanceFinderService` lists the instances from the CurseForge app's `storage.json`.
@@ -137,6 +137,27 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
     profile, so one that stopped halfway can be repeated. The active server can't be deleted.
   - `JoinTextService` writes *Copy for friends*. Links use
     `curseforge.com/projects/<id>`, so no slug is needed.
+- **Packs without the author's server files (decided in #43):** ServerCraft builds the zip
+  from the instance (`ServerFilesBuildService`), and from there it is treated like a
+  downloaded one. Its `ServerFiles` has file ID 0, and it is
+  `data/built-server-files/<sha1>/server-files.zip`. Get any zip's place only from
+  `HostPaths.getServerFilesZip`.
+  - `ModSideSuggestionService` suggests a side for every mod: the owner's answer, the
+    built-in list, the jar, the server image's list (`client-mod-slugs.json`), CurseForge's
+    tags, otherwise the server. Nothing is built until the owner confirmed the whole list, and
+    `mod-sides.json` only keeps the answers that settle or change something. This replaces
+    "never guessed" with "suggested, then confirmed".
+  - Only `CONTENT_FOLDERS` and the mods go in, never links or sign-in files. The same input
+    always gives the same zip. Each jar must match the SHA-1 CurseForge recorded, and carries
+    `project:file` as its zip comment, so a mod can be taken out once the instance is gone.
+  - The zip must stay readable for everyone: the container reads it as another user.
+  - Every profile the owner put together has project ID 0. Compare packs with
+    `isSamePackAs` or `canShareWorldWith`, never by ID alone.
+  - `findInstanceChange` compares IDs only; `ServerRebuildService` sorts and builds again, by
+    default after a copy of the server. Another Minecraft version is refused.
+  - `StartFailureService` reads the log when such a server ends before it ran, and names the
+    mod to leave out or the left-out library to put back. A missing library ends with exit
+    code 0, so the sign is `mc-server-runner Done`, not the failure line.
 - **Java version (#40):** `JavaVersionService` asks Mojang's version list once, when a pack is
   chosen; the answer picks the image tag (`java8` to `java25`) and is kept in the definition.
 - **World type names (#40):** Minecraft 1.19 renamed `default` to `minecraft:normal` and
@@ -154,8 +175,8 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
 - **Added mods (decided in #23):** every mod added to an instance needs a side (server,
   client, both or shaderpack), by numeric project ID. The built-in list is
   `pack/mod-sides.json` in the resources; the owner's answers are `mod-sides.json` in the
-  config folder and win over it. Saving Setup asks about the mods in neither
-  (`ModSidesDialog`), and the pack is resolved before anything is written, so a refused or
+  config folder and win over it. Saving Setup shows the mods in neither
+  with a suggestion (`ModReviewDialog`), and the pack is resolved before anything is written, so a refused or
   cancelled save changes nothing. Always build the resolver with
   `PackResolutionService.createForConfigDirectory`, or the owner's answers are ignored.
 - **Players:** friends over the internet, so the server is whitelisted, in online mode,

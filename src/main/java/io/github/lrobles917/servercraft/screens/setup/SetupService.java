@@ -26,6 +26,7 @@ import io.github.lrobles917.servercraft.instance.InstanceReaderService;
 import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
 import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.ModReference;
+import io.github.lrobles917.servercraft.pack.ModReview;
 import io.github.lrobles917.servercraft.pack.ModSide;
 import io.github.lrobles917.servercraft.pack.PackDefinition;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
@@ -34,6 +35,9 @@ import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.profile.ServerProfile;
 import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
+import io.github.lrobles917.servercraft.serverfiles.PackBuild;
+import io.github.lrobles917.servercraft.serverfiles.PackBuildService;
+import io.github.lrobles917.servercraft.serverfiles.ServerFilesBuildService;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
@@ -42,8 +46,9 @@ import io.github.lrobles917.servercraft.settings.ServerSettings;
  * Saves the setup screen's choices for one server ({@link SetupTarget}). The pack is worked out first, so a CurseForge
  * instance that can't be used changes nothing. A server keeps the pack stored with it for
  * as long as the same instance is chosen, and one that already has a world can't get
- * another pack (#41). Unknown added mods block the save: the screen asks about them
- * ({@link #findUnknownMods}, {@link #saveModSides}), never a guess. Then come the
+ * another pack (#41). Unknown added mods block the save: the screen shows a suggestion for
+ * each and the owner confirms ({@link #findModsToReview}, {@link #saveModSides}). A pack
+ * without the author's server files gets its own, from the same list (#43). Then come the
  * server's settings and pack, the {@code .env} once, the playit.gg key (#8), and the
  * generated compose.yaml with the RAM rules applied, when it is the active server. On success the server screen can
  * Start.
@@ -67,6 +72,7 @@ public final class SetupService implements Service {
     private final ComposeWriterService composeWriterService;
     private final ModClassificationService modClassificationService;
     private final PackResolutionService packResolutionService;
+    private final PackBuildService packBuildService;
     private final MemoryAllocationService memoryService;
     private final PlayitKeyFileService playitKeyFileService;
     private final InstanceFinderService instanceFinderService;
@@ -119,6 +125,8 @@ public final class SetupService implements Service {
         this.modClassificationService =
                 Objects.requireNonNull(modClassificationService, "modClassificationService");
         this.packResolutionService = Objects.requireNonNull(packResolutionService, "packResolutionService");
+        this.packBuildService = new PackBuildService(
+                profileStore, modClassificationService, new ServerFilesBuildService(appPaths.getDataDirectory()));
         this.memoryService = MemoryAllocationService.createForThisComputer(new ProcessCommandRunner());
         this.playitKeyFileService = new PlayitKeyFileService();
     }
@@ -209,13 +217,13 @@ public final class SetupService implements Service {
     }
 
     /**
-     * @param chosenName       what the owner calls the server; blank keeps the name it has, or
-     *                         names a new one after its pack
-     * @param chosenSettings   the setup screen's choices, validated on save; a blank name in
-     *                         the server list becomes one made from the pack's name
+     * Saves a pack that has no mods to look over.
+     *
+     * @param chosenName       what the owner calls the server
+     * @param chosenSettings   the setup screen's choices, validated on save
      * @param curseForgeApiKey the user's own key; blank means "the stored one stays"
      * @param playitSecretKey  a new playit.gg agent key; blank means "the stored one stays"
-     * @param removePlayitKey  true to forget the stored playit.gg key, turning the tunnel off
+     * @param removePlayitKey  true to forget the stored playit.gg key
      * @return a one-line confirmation for the window, or a readable error; never throws
      */
     public OperationResult<String> saveSetup(
@@ -224,6 +232,29 @@ public final class SetupService implements Service {
             final String curseForgeApiKey,
             final String playitSecretKey,
             final boolean removePlayitKey) {
+        return saveSetup(chosenName, chosenSettings, curseForgeApiKey, playitSecretKey, removePlayitKey, Map.of());
+    }
+
+    /**
+     * @param chosenName       what the owner calls the server; blank keeps the name it has, or
+     *                         names a new one after its pack
+     * @param chosenSettings   the setup screen's choices, validated on save; a blank name in
+     *                         the server list becomes one made from the pack's name
+     * @param curseForgeApiKey the user's own key; blank means "the stored one stays"
+     * @param playitSecretKey  a new playit.gg agent key; blank means "the stored one stays"
+     * @param removePlayitKey  true to forget the stored playit.gg key, turning the tunnel off
+     * @param confirmedSides   the side the owner confirmed for each mod in the review, by
+     *                         project ID; server files are only built with all of them (#43)
+     * @return a one-line confirmation for the window, or a readable error; never throws
+     */
+    public OperationResult<String> saveSetup(
+            final String chosenName,
+            final ServerSettings chosenSettings,
+            final String curseForgeApiKey,
+            final String playitSecretKey,
+            final boolean removePlayitKey,
+            final Map<Integer, ModSide> confirmedSides) {
+        Objects.requireNonNull(confirmedSides, "confirmedSides");
         Objects.requireNonNull(chosenName, "chosenName");
         Objects.requireNonNull(chosenSettings, "chosenSettings");
         Objects.requireNonNull(curseForgeApiKey, "curseForgeApiKey");
@@ -245,10 +276,24 @@ public final class SetupService implements Service {
                     packResult.getError().getTechnicalDetail(),
                     packResult.getError().getSuggestedAction()));
         }
-        final ResolvedPack pack = packResult.getValue();
-        if (!pack.unknownMods().isEmpty()) {
-            return OperationResult.failure(PackResolutionService.createUnknownModsError(pack.unknownMods()));
+        final ResolvedPack chosenPack = packResult.getValue();
+        if (!chosenPack.unknownMods().isEmpty()) {
+            return OperationResult.failure(PackResolutionService.createUnknownModsError(chosenPack.unknownMods()));
         }
+        // Checked before a build that can take a minute.
+        final OperationResult<String> nameCheckResult = checkServerName(server, chosenName);
+        if (nameCheckResult.isFailure()) {
+            return OperationResult.failure(nameCheckResult.getError());
+        }
+        final boolean needsBuild = chosenPack.definition().serverFiles().isUnbuilt();
+        final OperationResult<PackBuild> buildResult = needsBuild
+                ? packBuildService.buildPack(
+                        chosenSettings.instanceDirectory().orElseThrow(), chosenPack, confirmedSides)
+                : OperationResult.success(new PackBuild(chosenPack, List.of()));
+        if (buildResult.isFailure()) {
+            return OperationResult.failure(buildResult.getError());
+        }
+        final ResolvedPack pack = buildResult.getValue().pack();
         final ServerSettings settings =
                 applyPackDefaults(chosenSettings, server.getPackDefinition(), pack.definition());
         final OperationResult<ServerProfile> serverWriteResult = saveServer(server, chosenName, settings, pack);
@@ -289,7 +334,9 @@ public final class SetupService implements Service {
                 return OperationResult.failure(composeWriteResult.getError());
             }
         }
-        final List<String> serverModNames = pack.serverMods().stream()
+        // Mods on top of the author's files are a handful; a pack built here has hundreds.
+        final List<String> serverModNames = pack.definition().serverFiles().isBuiltHere() ? List.of()
+                : pack.serverMods().stream()
                 .map(serverMod -> serverMod.displayName())
                 .collect(Collectors.toList());
         return OperationResult.success(
@@ -298,7 +345,15 @@ public final class SetupService implements Service {
                         + (serverModNames.isEmpty() ? "" : " with " + String.join(", ", serverModNames))
                         + ", " + memoryResult.getValue().gigabytes() + " GB of RAM ("
                         + memoryResult.getValue().reason() + ")."
+                        + (needsBuild ? " Server files built: " + buildResult.getValue().describe() : "")
                         + describeInternetAccess(settings, isTunnelOn));
+    }
+
+    private OperationResult<String> checkServerName(final ServerProfile server, final String chosenName) {
+        return chosenName.isBlank() || target.kind() == SetupTarget.Kind.FIRST_SERVER
+                ? OperationResult.success(chosenName)
+                : profileStore.checkName(chosenName, target.kind() == SetupTarget.Kind.EXISTING_SERVER
+                        ? Optional.of(server.id()) : Optional.empty());
     }
 
     private OperationResult<ServerProfile> saveServer(
@@ -322,16 +377,19 @@ public final class SetupService implements Service {
     }
 
     /**
-     * Lists the added mods nobody has classified, so the screen can ask before saving.
+     * Lists the mods the owner has to look over before saving: added ones ServerCraft
+     * doesn't know, or all of them when it builds the server files (#43).
      *
      * @param instanceDirectory the CurseForge instance the owner chose, or empty
-     * @return the unknown mods, empty when there is nothing to ask; or a readable error;
-     *         never throws
+     * @return the mods with a suggestion each, empty when there is nothing to ask; or a
+     *         readable error; never throws
      */
-    public OperationResult<List<ModReference>> findUnknownMods(final Optional<Path> instanceDirectory) {
+    public OperationResult<ModReview> findModsToReview(final Optional<Path> instanceDirectory) {
         return loadServer()
                 .flatMap(server -> choosePack(server, instanceDirectory))
-                .map(ResolvedPack::unknownMods);
+                .flatMap(pack -> pack.unknownMods().isEmpty() && !pack.definition().serverFiles().isUnbuilt()
+                        ? OperationResult.success(new ModReview(List.of(), false))
+                        : packResolutionService.createModReview(instanceDirectory.orElseThrow()));
     }
 
     /**
@@ -349,8 +407,9 @@ public final class SetupService implements Service {
         }
         final PackDefinition currentPack = server.getPackDefinition();
         final PackDefinition chosenPack = packResult.getValue().definition();
-        final boolean isOtherPack = chosenPack.packProjectId() != currentPack.packProjectId()
-                || server.pack().isPresent() && chosenPack.packFileId() != currentPack.packFileId();
+        final boolean isOtherPack = server.pack().isPresent()
+                ? !chosenPack.canShareWorldWith(currentPack)
+                : !chosenPack.isSamePackAs(currentPack);
         return isOtherPack && target.kind() != SetupTarget.Kind.NEW_SERVER
                 && hasServerFiles(profileStore.getHostPaths(server).serverWorldDirectory())
                 ? OperationResult.failure(new UserFacingError(
@@ -379,7 +438,7 @@ public final class SetupService implements Service {
         final ServerSettings namedSettings = settings.motd().isBlank()
                 ? settings.withMotd(ServerSettings.createDefaultMotd(chosenPack.packName()))
                 : settings;
-        if (previousPack.packProjectId() == chosenPack.packProjectId()) {
+        if (previousPack.isSamePackAs(chosenPack)) {
             return namedSettings;
         }
         return BuiltInPackSource.isBuiltInPack(chosenPack)
@@ -451,14 +510,27 @@ public final class SetupService implements Service {
     /** What the server runs, without looking at an instance that may be gone. */
     private static String describeStoredPack(final ResolvedPack pack) {
         final PackDefinition definition = pack.definition();
-        return definition.getDisplayName() + " \u00b7 Minecraft " + definition.minecraftVersion()
-                + " \u00b7 " + definition.modLoader().getDisplayName()
+        final String packLine = definition.getDisplayName() + " \u00b7 Minecraft " + definition.minecraftVersion()
+                + " \u00b7 " + definition.modLoader().getDisplayName();
+        if (definition.serverFiles().isBuiltHere()) {
+            return packLine + " \u00b7 " + pack.serverMods().size() + " mods, in server files ServerCraft built";
+        }
+        return packLine
                 + (pack.serverMods().isEmpty() ? "" : " \u00b7 the server also installs " + pack.serverMods().stream()
                         .map(ModReference::displayName)
                         .collect(Collectors.joining(", ")));
     }
 
     private static String describeInstance(final InstanceInfo instance, final ResolvedPack pack) {
+        if (pack.definition().serverFiles().isUnbuilt()) {
+            return "Found " + pack.definition().getDisplayName() + " \u00b7 Minecraft " + instance.minecraftVersion()
+                    + " \u00b7 " + instance.modLoader().getDisplayName() + " \u00b7 "
+                    + instance.installedMods().size() + " mods. "
+                    + (pack.definition().isOwnProfile()
+                            ? "You put this profile together, so ServerCraft builds its server files."
+                            : "Its author publishes no server files, so ServerCraft builds them.")
+                    + " Saving shows you which mods go on the server.";
+        }
         final Set<Integer> serverProjectIds = pack.serverMods().stream()
                 .map(ModReference::projectId)
                 .collect(Collectors.toSet());

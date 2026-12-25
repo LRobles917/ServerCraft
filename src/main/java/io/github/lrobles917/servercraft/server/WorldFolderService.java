@@ -11,6 +11,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
@@ -22,6 +23,8 @@ import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.runtime.CommandOutput;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
+import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
+import io.github.lrobles917.servercraft.runtime.RuntimeDetection;
 
 /**
  * Measures, copies and deletes a server's folder (#42). Under rootless Podman its files
@@ -46,6 +49,25 @@ public final class WorldFolderService implements Service {
     public WorldFolderService(final CommandRunner commandRunner, final BooleanSupplier podmanOwnedCheck) {
         this.commandRunner = Objects.requireNonNull(commandRunner, "commandRunner");
         this.podmanOwnedCheck = Objects.requireNonNull(podmanOwnedCheck, "podmanOwnedCheck");
+    }
+
+    /**
+     * @param commandRunner  runs podman when a folder belongs to a container
+     * @param runtimeService says whether this PC runs Podman
+     * @return the service the app uses
+     */
+    public static WorldFolderService createFor(
+            final CommandRunner commandRunner, final ContainerRuntimeService runtimeService) {
+        return new WorldFolderService(commandRunner, () -> isLinux() && isPodman(runtimeService));
+    }
+
+    private static boolean isPodman(final ContainerRuntimeService runtimeService) {
+        final OperationResult<RuntimeDetection> detectionResult = runtimeService.detectRuntime();
+        return detectionResult.isSuccess() && "podman".equals(detectionResult.getValue().runtimeName());
+    }
+
+    private static boolean isLinux() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux");
     }
 
     /**

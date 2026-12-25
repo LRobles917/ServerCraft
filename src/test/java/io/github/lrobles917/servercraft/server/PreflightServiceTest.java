@@ -19,6 +19,7 @@ import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
+import io.github.lrobles917.servercraft.pack.ServerFiles;
 import io.github.lrobles917.servercraft.runtime.CommandOutput;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
 import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
@@ -145,6 +146,23 @@ class PreflightServiceTest {
                 .anyMatch(issue -> issue.message().contains("server-files zip is not cached")));
         assertTrue(reportResult.getValue().getWarnings().stream()
                 .anyMatch(issue -> issue.hint().contains("(about 297 MB)")));
+    }
+
+    @Test
+    void aMissingZipThatWasBuiltHereBlocksStart(@TempDir final Path dataDirectory,
+            @TempDir final Path cacheDirectory) throws IOException {
+        writeApiKey(dataDirectory);
+        writeComposeFile(dataDirectory);
+
+        final OperationResult<PreflightReport> reportResult = preflight(
+                runnerWithPodman(), PLENTY_OF_MEMORY)
+                .runPreflight(settingsWithPorts(45565, 45454), BuiltInPackSource.getPackDefinition()
+                                .withServerFiles(ServerFiles.createBuilt("abc", 3)),
+                        hostPaths(dataDirectory, cacheDirectory));
+
+        assertTrue(!reportResult.getValue().isStartable());
+        assertTrue(reportResult.getValue().getBlockingIssues().stream()
+                .anyMatch(issue -> issue.hint().contains("Rebuild from your instance")));
     }
 
     @Test

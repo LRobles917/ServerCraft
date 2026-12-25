@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
+import io.github.lrobles917.servercraft.core.SizeText;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
@@ -20,7 +21,10 @@ import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.profile.ProfilePackService;
 import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.profile.ServerProfile;
+import io.github.lrobles917.servercraft.server.ServerDuplicationService;
 import io.github.lrobles917.servercraft.server.WorldFolderService;
+import io.github.lrobles917.servercraft.serverfiles.PackBuildService;
+import io.github.lrobles917.servercraft.serverfiles.ServerFilesBuildService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.WorldType;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,12 +52,13 @@ class ServersServiceTest {
 
     @BeforeEach
     void saveTwoServers() throws IOException {
-        profileStore = new ProfileStoreService(new AppPathsService(
+        final AppPathsService appPaths = new AppPathsService(
                 Map.of("HOME", homeDirectory.toString(),
                         "XDG_CONFIG_HOME", homeDirectory.resolve("config").toString(),
                         "XDG_DATA_HOME", homeDirectory.resolve("data").toString(),
                         "XDG_CACHE_HOME", homeDirectory.resolve("cache").toString()),
-                "Linux", homeDirectory));
+                "Linux", homeDirectory);
+        profileStore = new ProfileStoreService(appPaths);
         final ServerSettings settings = new ServerSettings(
                 Optional.empty(), Optional.of(9), WorldType.SKY_VAULTS, 25565, 24454, "Our vault server",
                 List.of("PlayerOne"), List.of(), Optional.of("normal"), Optional.of(10));
@@ -62,12 +67,20 @@ class ServersServiceTest {
         secondId = profileStore.createProfile(
                 "Second world", settings.withMemoryGigabytes(Optional.empty()), BUILT_IN_PACK).getValue().id();
         firstWorldFile = writeWorldFile(firstId);
+        final WorldFolderService worldFolderService = new WorldFolderService((timeout, command) -> {
+            throw new IllegalStateException("no command is needed without Podman");
+        }, () -> false);
+        final ModClassificationService modClassificationService = new ModClassificationService();
         serversService = new ServersService(
                 profileStore,
-                new ProfilePackService(profileStore, new PackResolutionService(new ModClassificationService())),
-                new WorldFolderService((timeout, command) -> {
-                    throw new IllegalStateException("no command is needed without Podman");
-                }, () -> false),
+                new ServerDuplicationService(
+                        profileStore,
+                        new ProfilePackService(profileStore, new PackResolutionService(modClassificationService)),
+                        worldFolderService,
+                        () -> runningAnswer),
+                new PackBuildService(profileStore, modClassificationService,
+                        new ServerFilesBuildService(appPaths.getDataDirectory())),
+                worldFolderService,
                 () -> runningAnswer);
     }
 
@@ -92,9 +105,9 @@ class ServersServiceTest {
 
         assertEquals(List.of(
                 new ServerSummary(secondId, "Second world", false, false, packLine,
-                        "RAM chosen at each start", Optional.empty()),
+                        "RAM chosen at each start", false, Optional.empty()),
                 new ServerSummary(firstId, "Vault Hunters Third Edition Remastered", true, true, packLine,
-                        "9 GB of RAM", Optional.empty())),
+                        "9 GB of RAM", false, Optional.empty())),
                 serversService.listServers().getValue());
         assertEquals("no world yet", serversService.describeFiles(secondId).getValue());
         assertEquals("1 MB on disk \u00b7 never ran", serversService.describeFiles(firstId).getValue());
@@ -170,8 +183,8 @@ class ServersServiceTest {
 
     @Test
     void sizesReadLikeTheRestOfTheApp() {
-        assertEquals("1 MB", ServersService.formatSize(1));
-        assertEquals("297 MB", ServersService.formatSize(297_300_000L));
-        assertEquals("2.3 GB", ServersService.formatSize(2_310_000_000L));
+        assertEquals("1 MB", SizeText.format(1));
+        assertEquals("297 MB", SizeText.format(297_300_000L));
+        assertEquals("2.3 GB", SizeText.format(2_310_000_000L));
     }
 }
