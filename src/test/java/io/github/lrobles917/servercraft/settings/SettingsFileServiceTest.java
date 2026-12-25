@@ -52,8 +52,8 @@ class SettingsFileServiceTest {
                 "Our vault server",
                 List.of("SneakyHelix", "AFriend"),
                 List.of("SneakyHelix"),
-                "hard",
-                8);
+                Optional.of("hard"),
+                Optional.of(8));
         final SettingsFileService fileService = new SettingsFileService();
 
         assertTrue(writeSettings(settingsFile, settings).isSuccess());
@@ -66,10 +66,10 @@ class SettingsFileServiceTest {
         final SettingsFileService fileService = new SettingsFileService();
         for (final WorldType worldType : List.of(
                 WorldType.SKY_VAULTS, WorldType.NORMAL, WorldType.FLAT, WorldType.LARGE_BIOMES,
-                WorldType.AMPLIFIED, WorldType.parse("some_mod:some_type").orElseThrow())) {
+                WorldType.AMPLIFIED, WorldType.FROM_PACK, WorldType.parse("some_mod:some_type").orElseThrow())) {
             final ServerSettings settings = new ServerSettings(
                     Optional.empty(), Optional.empty(), worldType, 25565, 24454, "Our server",
-                    List.of(), List.of(), "normal", 10);
+                    List.of(), List.of(), Optional.of("normal"), Optional.of(10));
 
             assertTrue(writeSettings(settingsFile, settings).isSuccess());
             assertEquals(settings, fileService.readSettings(settingsFile).getValue());
@@ -112,7 +112,7 @@ class SettingsFileServiceTest {
         final Path settingsFile = configDirectory.resolve("server.json");
         final ServerSettings settings = new ServerSettings(
                 Optional.empty(), Optional.of(8), WorldType.NORMAL, 25565, 24454, "Our vault server",
-                List.of("SneakyHelix"), List.of(), "normal", 10,
+                List.of("SneakyHelix"), List.of(), Optional.of("normal"), Optional.of(10),
                 new TunnelAddresses(Optional.of("edu-cgi.tun.ply.gg"), Optional.of("edu-imported.tun.ply.gg:49253")));
         final SettingsFileService fileService = new SettingsFileService();
 
@@ -208,7 +208,7 @@ class SettingsFileServiceTest {
         final Path settingsFile = configDirectory.resolve("server.json");
         final ServerSettings invalidSettings = new ServerSettings(
                 Optional.empty(), Optional.empty(), WorldType.SKY_VAULTS,
-                25565, 25565, "same port twice", List.of(), List.of(), "normal", 10);
+                25565, 25565, "same port twice", List.of(), List.of(), Optional.of("normal"), Optional.of(10));
 
         final OperationResult<Void> writeResult =
                 writeSettings(settingsFile, invalidSettings);
@@ -221,11 +221,21 @@ class SettingsFileServiceTest {
     void aPlayerNameThatIsNotAMinecraftNameIsRefused(@TempDir final Path configDirectory) {
         final ServerSettings settingsWithBadName = new ServerSettings(
                 Optional.empty(), Optional.empty(), WorldType.SKY_VAULTS,
-                25565, 24454, "names", List.of("ItBeRiver", "two words"), List.of(), "normal", 10);
+                25565, 24454, "names", List.of("ItBeRiver", "two words"), List.of(), Optional.of("normal"), Optional.of(10));
 
         final OperationResult<Void> writeResult = writeSettings(configDirectory.resolve("server.json"), settingsWithBadName);
 
         assertTrue(writeResult.isFailure());
         assertTrue(writeResult.getError().getErrorMessage().contains("\"two words\" is not a Minecraft name"));
+    }
+
+    @Test
+    void whatThePackDecidesReadsBackAsThat(@TempDir final Path configDirectory) {
+        final Path settingsFile = configDirectory.resolve("server.json");
+        final ServerSettings settings = ServerSettings.defaultSettings().withPackDefaults();
+
+        assertTrue(writeSettings(settingsFile, settings).isSuccess());
+
+        assertEquals(settings, new SettingsFileService().readSettings(settingsFile).getValue());
     }
 }

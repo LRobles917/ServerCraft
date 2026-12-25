@@ -26,6 +26,7 @@ import io.github.lrobles917.servercraft.json.JsonObject;
 import io.github.lrobles917.servercraft.json.JsonString;
 import io.github.lrobles917.servercraft.json.JsonValue;
 import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
+import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.SettingsFileService;
@@ -59,6 +60,7 @@ public final class ProfileStoreService implements Service {
     private static final String ACTIVE_PROFILE_MEMBER = "activeProfile";
     private static final String NAME_MEMBER = "name";
     private static final String WORLD_FOLDER_MEMBER = "worldFolder";
+    private static final String PACK_MEMBER = "pack";
 
     /** The settings every server shares, kept in {@code host.json}. */
     private static final Set<String> SHARED_SETTING_NAMES =
@@ -118,9 +120,41 @@ public final class ProfileStoreService implements Service {
      */
     public OperationResult<Void> saveActiveSettings(final ServerSettings settings) {
         Objects.requireNonNull(settings, "settings");
-        return loadActiveProfile()
-                .flatMap(activeProfile -> writeProfile(activeProfile.withSettings(settings))
-                        .flatMap(ignoredWrite -> writeHostFile(activeProfile.id(), settings)));
+        return loadActiveProfile().flatMap(activeProfile -> saveProfile(activeProfile.withSettings(settings)));
+    }
+
+    /**
+     * Saves the active server along with the pack it runs. The first server ever saved is
+     * named after its pack.
+     *
+     * @param settings the settings to store
+     * @param pack     the pack Start starts, with every added mod sorted
+     * @return success, or a readable error; never throws
+     */
+    public OperationResult<Void> saveActiveServer(final ServerSettings settings, final ResolvedPack pack) {
+        Objects.requireNonNull(settings, "settings");
+        Objects.requireNonNull(pack, "pack");
+        final String packName = pack.definition().packName();
+        return loadActiveProfile().flatMap(activeProfile -> {
+            final boolean isFirstSave = !isConfigured() && !Files.exists(getProfileFile(activeProfile.id()));
+            final ServerProfile savedProfile = isFirstSave
+                    ? new ServerProfile(
+                            createIdFromName(packName), packName, FIRST_WORLD_FOLDER, settings, Optional.of(pack))
+                    : activeProfile.withSettings(settings).withPack(pack);
+            return writeProfile(savedProfile).flatMap(ignoredWrite -> writeHostFile(savedProfile.id(), settings));
+        });
+    }
+
+    /**
+     * Saves one server, active or not. Its ports and tunnel addresses become every server's.
+     *
+     * @param profile the server to store
+     * @return success, or a readable error; never throws
+     */
+    public OperationResult<Void> saveProfile(final ServerProfile profile) {
+        Objects.requireNonNull(profile, "profile");
+        return readActiveProfileId().flatMap(activeId -> writeProfile(profile)
+                .flatMap(ignoredWrite -> writeHostFile(activeId, profile.settings())));
     }
 
     /**
@@ -189,13 +223,20 @@ public final class ProfileStoreService implements Service {
     }
 
     /**
-     * Saves another server, with a new world. It starts from the defaults plus the active
-     * server's whitelist and operators, and doesn't become the active one.
+     * Saves another server, with a new world. It starts from its pack's defaults plus the
+     * active server's whitelist and operators, and doesn't become the active one.
      *
-     * @param name what the owner calls it; it must differ from every other server's name
+     * @param name              what the owner calls it; it must differ from every other
+     *                          server's name
+     * @param pack              the pack it runs, with every added mod sorted
+     * @param instanceDirectory the CurseForge instance the pack came from, or empty for the
+     *                          built-in one
      * @return the new server, or a readable error; never throws
      */
-    public OperationResult<ServerProfile> createProfile(final String name) {
+    public OperationResult<ServerProfile> createProfile(
+            final String name, final ResolvedPack pack, final Optional<Path> instanceDirectory) {
+        Objects.requireNonNull(pack, "pack");
+        Objects.requireNonNull(instanceDirectory, "instanceDirectory");
         final String trimmedName = Objects.requireNonNull(name, "name").trim();
         if (!isConfigured()) {
             return OperationResult.failure(new UserFacingError(
@@ -212,11 +253,14 @@ public final class ProfileStoreService implements Service {
         }
         return loadActiveProfile().flatMap(activeProfile -> {
             final String id = createUnusedId(trimmedName);
-            final ServerSettings activeSettings = activeProfile.settings();
+            final ServerSettings newSettings = activeProfile.settings().createSettingsForNewServer(
+                    instanceDirectory, trimmedName, pack.definition().getOfferedWorldTypes().getFirst());
             final ServerProfile newProfile = new ServerProfile(
                     id, trimmedName, getWorldFolderFor(id),
-                    activeSettings.createSettingsForNewServer(
-                            trimmedName, activeSettings.whitelistedPlayers(), activeSettings.operators()));
+                    BuiltInPackSource.isBuiltInPack(pack.definition())
+                            ? newSettings
+                            : newSettings.withPackDefaults(),
+                    Optional.of(pack));
             return writeProfile(newProfile).map(ignoredWrite -> newProfile);
         });
     }
@@ -264,7 +308,8 @@ public final class ProfileStoreService implements Service {
             return Files.isRegularFile(getSingleServerFile())
                     ? convertSingleServer()
                     : settingsFileService.createJsonObject(ServerSettings.defaultSettings())
-                            .map(settingValues -> createHostValues(createIdFromName(getFirstProfileName()), settingValues));
+                            .map(settingValues -> createHostValues(
+                                    createIdFromName(getFirstProfileName()), settingValues));
         }
         return jsonFileService.readObject(hostFile).flatMap(hostValues ->
                 getText(hostValues, ACTIVE_PROFILE_MEMBER).filter(id -> ID_PATTERN.matcher(id).matches()).isPresent()
@@ -287,7 +332,8 @@ public final class ProfileStoreService implements Service {
         // Already there: an interrupted conversion wrote it, or host.json was deleted later.
         final OperationResult<Void> profileResult = Files.exists(getProfileFile(firstId))
                 ? OperationResult.success(null)
-                : writeProfile(new ServerProfile(firstId, getFirstProfileName(), FIRST_WORLD_FOLDER, settings));
+                : writeProfile(new ServerProfile(
+                        firstId, getFirstProfileName(), FIRST_WORLD_FOLDER, settings, Optional.empty()));
         return profileResult
                 .flatMap(ignoredWrite -> writeHostFile(firstId, settings))
                 .flatMap(ignoredWrite -> jsonFileService.readObject(getHostFile()));
@@ -304,7 +350,8 @@ public final class ProfileStoreService implements Service {
                             "Put the file back, or start another server with"
                                     + " servercraft --headless up --profile <name>."))
                     : OperationResult.success(new ServerProfile(
-                            id, getFirstProfileName(), FIRST_WORLD_FOLDER, ServerSettings.defaultSettings()));
+                            id, getFirstProfileName(), FIRST_WORLD_FOLDER, ServerSettings.defaultSettings(),
+                            Optional.empty()));
         }
         return jsonFileService.readObject(profileFile)
                 .flatMap(profileValues -> createProfileFrom(id, profileValues, hostValues));
@@ -326,6 +373,17 @@ public final class ProfileStoreService implements Service {
                     "",
                     "Fix the file by hand, then try again."));
         }
+        final Optional<JsonValue> packValue = profileValues.getValue(PACK_MEMBER);
+        final Optional<ResolvedPack> pack = packValue
+                .filter(JsonObject.class::isInstance)
+                .flatMap(packObject -> StoredPackConverter.readPack((JsonObject) packObject));
+        if (packValue.isPresent() && pack.isEmpty()) {
+            return OperationResult.failure(new UserFacingError(
+                    "Settings are not valid",
+                    "The pack this server runs can't be read (pack, in " + profileFile + ").",
+                    "",
+                    "Fix the file by hand, or delete its \"pack\" part so ServerCraft works it out again."));
+        }
         final Map<String, JsonValue> settingValues = new LinkedHashMap<>(profileValues.values());
         for (final String sharedSettingName : SHARED_SETTING_NAMES) {
             settingValues.remove(sharedSettingName);
@@ -334,7 +392,7 @@ public final class ProfileStoreService implements Service {
         }
         return settingsFileService
                 .createSettings(new JsonObject(settingValues), profileFile + " or " + getHostFile())
-                .map(settings -> new ServerProfile(id, name.get(), worldFolder.get(), settings));
+                .map(settings -> new ServerProfile(id, name.get(), worldFolder.get(), settings, pack));
     }
 
     private OperationResult<Void> writeProfile(final ServerProfile profile) {
@@ -347,6 +405,8 @@ public final class ProfileStoreService implements Service {
                     profileValues.put(settingName, settingValue);
                 }
             });
+            profile.pack().ifPresent(pack ->
+                    profileValues.put(PACK_MEMBER, StoredPackConverter.createJsonObject(pack)));
             return jsonFileService.writeObject(getProfileFile(profile.id()), new JsonObject(profileValues));
         });
     }

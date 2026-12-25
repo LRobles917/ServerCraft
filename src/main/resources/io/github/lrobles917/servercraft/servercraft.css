@@ -215,37 +215,6 @@
     -fx-padding: 10 24 10 24;
 }
 
-.advanced-pane > .title {
-    -fx-background-color: -sc-surface;
-    -fx-background-radius: 10;
-    -fx-border-color: -sc-border;
-    -fx-border-radius: 10;
-    -fx-padding: 12 18 12 14;
-}
-
-.advanced-pane:expanded > .title {
-    -fx-background-radius: 10 10 0 0;
-    -fx-border-radius: 10 10 0 0;
-}
-
-.advanced-pane > .title > .text {
-    -fx-font-weight: bold;
-    -fx-fill: -sc-text;
-}
-
-.advanced-pane > .title > .arrow-button > .arrow {
-    -fx-background-color: -sc-muted;
-}
-
-.advanced-pane > .content {
-    -fx-background-color: -sc-surface;
-    -fx-background-radius: 0 0 10 10;
-    -fx-border-color: -sc-border;
-    -fx-border-width: 0 1 1 1;
-    -fx-border-radius: 0 0 10 10;
-    -fx-padding: 4 18 16 18;
-}
-
 .check-pending,
 .check-found,
 .check-problem {
@@ -323,6 +292,15 @@
     -fx-font-family: monospace;
     -fx-font-size: 12.5px;
     -fx-text-fill: -sc-text;
+}
+
+/* The line about a CurseForge instance that changed since setup (#41). */
+.instance-change {
+    -fx-padding: 6 10 6 10;
+    -fx-background-radius: 6;
+    -fx-background-color: -sc-warn-background;
+    -fx-text-fill: -sc-warn-text;
+    -fx-font-size: 12.5px;
 }
 
 /* The address friends type (#8), and the tunnel's state as a small badge beside it. */

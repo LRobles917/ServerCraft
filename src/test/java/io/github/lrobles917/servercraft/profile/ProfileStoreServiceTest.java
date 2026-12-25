@@ -12,6 +12,11 @@ import java.util.Map;
 import java.util.Optional;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
+import io.github.lrobles917.servercraft.pack.ModClassificationService;
+import io.github.lrobles917.servercraft.pack.ModLoader;
+import io.github.lrobles917.servercraft.pack.PackDefinition;
+import io.github.lrobles917.servercraft.pack.PackResolutionService;
+import io.github.lrobles917.servercraft.pack.ResolvedPack;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.TunnelAddresses;
@@ -47,9 +52,12 @@ class ProfileStoreServiceTest {
             }
             """;
 
+    private static final ResolvedPack BUILT_IN_PACK =
+            new PackResolutionService(new ModClassificationService()).resolvePack(Optional.empty()).getValue();
+
     private static final ServerSettings SINGLE_SERVER_SETTINGS = new ServerSettings(
             Optional.of(Path.of("/games/pack")), Optional.of(9), WorldType.FLAT, 25570, 24460,
-            "Our vault server", List.of("PlayerOne", "PlayerTwo"), List.of("PlayerOne"), "hard", 8,
+            "Our vault server", List.of("PlayerOne", "PlayerTwo"), List.of("PlayerOne"), Optional.of("hard"), Optional.of(8),
             new TunnelAddresses(Optional.of("name.tun.ply.gg"), Optional.of("name.tun.ply.gg:49253")));
 
     @TempDir
@@ -80,6 +88,10 @@ class ProfileStoreServiceTest {
         return configDirectory.resolve("profiles").resolve(id).resolve("profile.json");
     }
 
+    private OperationResult<ServerProfile> createProfile(final String name) {
+        return profileStore.createProfile(name, BUILT_IN_PACK, Optional.empty());
+    }
+
     private static <T> T requireSuccess(final OperationResult<T> result) {
         assertTrue(result.isSuccess(), () -> result.isFailure() ? result.getError().toString() : "");
         return result.getValue();
@@ -90,7 +102,7 @@ class ProfileStoreServiceTest {
         assertFalse(profileStore.isConfigured());
         assertEquals(ServerSettings.defaultSettings(), requireSuccess(profileStore.loadActiveProfile()).settings());
         assertEquals(List.of(), requireSuccess(profileStore.listProfiles()));
-        assertTrue(profileStore.createProfile("Second world").isFailure());
+        assertTrue(createProfile("Second world").isFailure());
 
         try (var configFiles = Files.list(configDirectory)) {
             assertEquals(0, configFiles.count());
@@ -105,7 +117,8 @@ class ProfileStoreServiceTest {
         final ServerProfile profile = requireSuccess(profileStore.loadActiveProfile());
 
         assertEquals(new ServerProfile(
-                FIRST_ID, "Vault Hunters Third Edition Remastered", "data", SINGLE_SERVER_SETTINGS), profile);
+                FIRST_ID, "Vault Hunters Third Edition Remastered", "data", SINGLE_SERVER_SETTINGS,
+                Optional.empty()), profile);
         assertEquals(dataDirectory.resolve("data"), profileStore.getHostPaths(profile).serverWorldDirectory());
         assertEquals(SINGLE_SERVER_JSON, Files.readString(configDirectory.resolve("server.json")));
         assertEquals("""
@@ -175,7 +188,7 @@ class ProfileStoreServiceTest {
     void anotherServerCopiesWhoCanJoinAndGetsItsOwnWorld() throws IOException {
         writeSingleServerFile();
 
-        final ServerProfile secondProfile = requireSuccess(profileStore.createProfile("  Second world "));
+        final ServerProfile secondProfile = requireSuccess(createProfile("  Second world "));
 
         assertEquals("second-world", secondProfile.id());
         assertEquals("Second world", secondProfile.name());
@@ -196,11 +209,11 @@ class ProfileStoreServiceTest {
     @Test
     void savingOneServerLeavesTheOtherAloneExceptForWhatTheyShare() throws IOException {
         writeSingleServerFile();
-        final ServerProfile secondProfile = requireSuccess(profileStore.createProfile("Second world"));
+        final ServerProfile secondProfile = requireSuccess(createProfile("Second world"));
         requireSuccess(profileStore.saveActiveProfile(secondProfile));
         final ServerSettings changedSettings = new ServerSettings(
                 Optional.empty(), Optional.of(6), WorldType.NORMAL, 25599, 24499, "Changed",
-                List.of("PlayerThree"), List.of(), "easy", 12, TunnelAddresses.none());
+                List.of("PlayerThree"), List.of(), Optional.of("easy"), Optional.of(12), TunnelAddresses.none());
 
         requireSuccess(profileStore.saveActiveSettings(changedSettings));
 
@@ -215,10 +228,10 @@ class ProfileStoreServiceTest {
     @Test
     void unusableNamesAreRefused() throws IOException {
         writeSingleServerFile();
-        requireSuccess(profileStore.createProfile("Second world"));
+        requireSuccess(createProfile("Second world"));
 
         for (final String badName : List.of("", "  ", "second WORLD", "two\nlines", "x".repeat(61))) {
-            final OperationResult<ServerProfile> createResult = profileStore.createProfile(badName);
+            final OperationResult<ServerProfile> createResult = createProfile(badName);
             assertTrue(createResult.isFailure(), badName);
             assertEquals("The server could not be added", createResult.getError().getErrorTitle());
         }
@@ -230,8 +243,8 @@ class ProfileStoreServiceTest {
         writeSingleServerFile();
         Files.createDirectories(dataDirectory.resolve("servers/second-world/data/world"));
 
-        assertEquals("second-world-2", requireSuccess(profileStore.createProfile("Second world")).id());
-        assertEquals("second-world-3", requireSuccess(profileStore.createProfile("Second: world!")).id());
+        assertEquals("second-world-2", requireSuccess(createProfile("Second world")).id());
+        assertEquals("second-world-3", requireSuccess(createProfile("Second: world!")).id());
     }
 
     @Test
@@ -247,7 +260,7 @@ class ProfileStoreServiceTest {
     @Test
     void aBrokenServerIsListedWithTheReasonAndTheOthersStillWork() throws IOException {
         writeSingleServerFile();
-        requireSuccess(profileStore.createProfile("Second world"));
+        requireSuccess(createProfile("Second world"));
         Files.writeString(getProfileFile(FIRST_ID), "{ oops");
 
         final List<ProfileEntry> entries = requireSuccess(profileStore.listProfiles());
@@ -264,7 +277,7 @@ class ProfileStoreServiceTest {
     @Test
     void aMissingActiveServerIsAReadableErrorAndStaysInTheList() throws IOException {
         writeSingleServerFile();
-        requireSuccess(profileStore.createProfile("Second world"));
+        requireSuccess(createProfile("Second world"));
         Files.delete(getProfileFile(FIRST_ID));
 
         final OperationResult<ServerProfile> loadResult = profileStore.loadActiveProfile();
@@ -298,5 +311,35 @@ class ProfileStoreServiceTest {
 
         assertTrue(loadResult.isFailure());
         assertTrue(loadResult.getError().getErrorMessage().contains("activeProfile"));
+    }
+
+    @Test
+    void thePackIsStoredWithTheServerAndReadBackTheSame() throws IOException {
+        writeSingleServerFile();
+        requireSuccess(profileStore.saveActiveServer(SINGLE_SERVER_SETTINGS, BUILT_IN_PACK));
+
+        assertEquals(Optional.of(BUILT_IN_PACK), requireSuccess(profileStore.loadActiveProfile()).pack());
+
+        final String profileText = Files.readString(getProfileFile(FIRST_ID));
+        Files.writeString(getProfileFile(FIRST_ID), profileText.replace("\"javaVersion\": 17", "\"javaVersion\": \"x\""));
+        final OperationResult<ServerProfile> brokenResult = profileStore.loadActiveProfile();
+        assertTrue(brokenResult.isFailure());
+        assertTrue(brokenResult.getError().getErrorMessage().contains("pack"), brokenResult.getError().toString());
+    }
+
+    @Test
+    void theFirstServerEverSavedIsNamedAfterItsPack() {
+        final PackDefinition builtIn = BUILT_IN_PACK.definition();
+        final ResolvedPack otherPack = new ResolvedPack(new PackDefinition(
+                1, 2, builtIn.serverFiles(), "Ambient Odyssey", "1.8.1", "1.21.1", ModLoader.NEOFORGE, "21.1.268", 21,
+                List.of(), List.of(), builtIn.memoryGuidance(), false), List.of(), List.of());
+
+        requireSuccess(profileStore.saveActiveServer(ServerSettings.defaultSettings(), otherPack));
+
+        final ServerProfile profile = requireSuccess(profileStore.loadActiveProfile());
+        assertEquals("ambient-odyssey", profile.id());
+        assertEquals("Ambient Odyssey", profile.name());
+        assertEquals("data", profile.worldFolder());
+        assertEquals(Optional.of(otherPack), profile.pack());
     }
 }

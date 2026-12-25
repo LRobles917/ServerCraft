@@ -1,34 +1,53 @@
 package io.github.lrobles917.servercraft.instance;
 
 import java.util.List;
+import java.util.Objects;
+import java.util.OptionalInt;
 
+import io.github.lrobles917.servercraft.pack.ModLoader;
 import io.github.lrobles917.servercraft.pack.ModReference;
 
 /**
- * What the CurseForge instance says the server needs: the pack's own IDs, its versions,
- * and the mods added on top of the pack (each with its numeric project and file IDs —
- * slugs can never be resolved with this API key).
+ * What a CurseForge instance says its server needs: the pack's own IDs, its versions and
+ * loader, and the mods added on top of the pack (each with its numeric project and file
+ * IDs — slugs can never be resolved with this API key).
  *
- * @param packProjectId     the pack's CurseForge project ID
- * @param packFileId       the pack's CurseForge file ID
- * @param serverFilesFileId the pack team's official server-files zip, its file ID
- * @param packName         the pack's name from the manifest
- * @param packVersion      the pack's version from the manifest
- * @param minecraftVersion the Minecraft version the instance runs
- * @param forgeVersion     the Forge version the instance runs
- * @param addedMods        mods in the instance but not in the pack's manifest, by project ID
+ * @param packProjectId              the pack's CurseForge project ID; 0 for a profile the
+ *                                   owner put together
+ * @param packFileId                 the pack's CurseForge file ID; 0 for such a profile
+ * @param serverFilesFileId          the pack author's official server-files zip, its file
+ *                                   ID; empty when the author published none
+ * @param packName                   the pack's name
+ * @param packVersion                the pack's version; blank for a profile without one
+ * @param minecraftVersion           the Minecraft version the instance runs
+ * @param modLoader                  the mod loader the instance runs on
+ * @param modLoaderVersion           the loader's version, e.g. "21.1.268"
+ * @param recommendedMemoryMegabytes the RAM the pack's author recommends, when they say
+ * @param hasVoiceChat               true when Simple Voice Chat is installed
+ * @param addedMods                  enabled mods that aren't the pack's own, by project ID;
+ *                                   resource packs and shaders are left out
  */
 public record InstanceInfo(
         int packProjectId,
         int packFileId,
-        int serverFilesFileId,
+        OptionalInt serverFilesFileId,
         String packName,
         String packVersion,
         String minecraftVersion,
-        String forgeVersion,
+        ModLoader modLoader,
+        String modLoaderVersion,
+        OptionalInt recommendedMemoryMegabytes,
+        boolean hasVoiceChat,
         List<ModReference> addedMods) {
 
     public InstanceInfo {
+        Objects.requireNonNull(serverFilesFileId, "serverFilesFileId");
+        Objects.requireNonNull(packName, "packName");
+        Objects.requireNonNull(packVersion, "packVersion");
+        Objects.requireNonNull(minecraftVersion, "minecraftVersion");
+        Objects.requireNonNull(modLoader, "modLoader");
+        Objects.requireNonNull(modLoaderVersion, "modLoaderVersion");
+        Objects.requireNonNull(recommendedMemoryMegabytes, "recommendedMemoryMegabytes");
         addedMods = List.copyOf(addedMods);
     }
 }

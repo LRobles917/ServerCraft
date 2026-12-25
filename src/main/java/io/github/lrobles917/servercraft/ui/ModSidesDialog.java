@@ -1,4 +1,4 @@
-package io.github.lrobles917.servercraft.screens.setup;
+package io.github.lrobles917.servercraft.ui;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -31,7 +31,7 @@ import javafx.stage.Window;
  * server or keeps players out. The result is the side for each CurseForge project ID;
  * cancelling gives no result.
  */
-final class ModSidesDialog extends Dialog<Map<Integer, ModSide>> {
+public final class ModSidesDialog extends Dialog<Map<Integer, ModSide>> {
 
     private static final double DIALOG_WIDTH = 600;
     /** A little narrower than the dialog, for its padding and the list's scroll bar. */
@@ -89,7 +89,7 @@ final class ModSidesDialog extends Dialog<Map<Integer, ModSide>> {
      * @param answersFile  where the answers are kept, shown so they can be changed later
      * @param ownerWindow  the window the dialog belongs to
      */
-    ModSidesDialog(final List<ModReference> unknownMods, final Path answersFile, final Window ownerWindow) {
+    public ModSidesDialog(final List<ModReference> unknownMods, final Path answersFile, final Window ownerWindow) {
         Objects.requireNonNull(unknownMods, "unknownMods");
         Objects.requireNonNull(answersFile, "answersFile");
         initOwner(ownerWindow);

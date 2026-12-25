@@ -9,7 +9,7 @@ import io.github.lrobles917.servercraft.compose.ComposeWriterService;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
 import io.github.lrobles917.servercraft.core.UserFacingError;
-import io.github.lrobles917.servercraft.pack.PackResolutionService;
+import io.github.lrobles917.servercraft.profile.ProfilePackService;
 import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.profile.ServerProfile;
 import io.github.lrobles917.servercraft.settings.MemoryAllocation;
@@ -26,7 +26,7 @@ public final class ProfileSwitchService implements Service {
     private final Supplier<OperationResult<Boolean>> runningCheck;
     private final ComposeWriterService composeWriterService;
     private final MemoryAllocationService memoryService;
-    private final PackResolutionService packResolutionService;
+    private final ProfilePackService profilePackService;
     private final Map<String, String> environment;
 
     /**
@@ -35,7 +35,7 @@ public final class ProfileSwitchService implements Service {
      *                              {@code ContainerCommandService::isContainerRunning}
      * @param composeWriterService  writes the compose file (per-OS mount options)
      * @param memoryService         the RAM rules
-     * @param packResolutionService the pack for this machine
+     * @param profilePackService    gives a server saved before #41 its stored pack
      * @param environment           the process environment, for {@code SERVERCRAFT_MEMORY}
      */
     public ProfileSwitchService(
@@ -43,13 +43,13 @@ public final class ProfileSwitchService implements Service {
             final Supplier<OperationResult<Boolean>> runningCheck,
             final ComposeWriterService composeWriterService,
             final MemoryAllocationService memoryService,
-            final PackResolutionService packResolutionService,
+            final ProfilePackService profilePackService,
             final Map<String, String> environment) {
         this.profileStore = Objects.requireNonNull(profileStore, "profileStore");
         this.runningCheck = Objects.requireNonNull(runningCheck, "runningCheck");
         this.composeWriterService = Objects.requireNonNull(composeWriterService, "composeWriterService");
         this.memoryService = Objects.requireNonNull(memoryService, "memoryService");
-        this.packResolutionService = Objects.requireNonNull(packResolutionService, "packResolutionService");
+        this.profilePackService = Objects.requireNonNull(profilePackService, "profilePackService");
         this.environment = Map.copyOf(Objects.requireNonNull(environment, "environment"));
     }
 
@@ -101,9 +101,9 @@ public final class ProfileSwitchService implements Service {
     }
 
     private OperationResult<MemoryAllocation> prepareComposeFile(final ServerProfile profile) {
-        return new StartPreparationService(
-                profileStore.getHostPaths(profile), composeWriterService, memoryService,
-                packResolutionService, environment)
-                .prepareComposeFile(profile.settings(), OptionalInt.empty());
+        return profilePackService.ensurePack(profile).flatMap(readyProfile -> new StartPreparationService(
+                profileStore.getHostPaths(readyProfile), composeWriterService, memoryService, environment)
+                .prepareComposeFile(
+                        readyProfile.settings(), readyProfile.pack().orElseThrow(), OptionalInt.empty()));
     }
 }

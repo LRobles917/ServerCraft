@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -34,7 +35,7 @@ class RealInstanceIntegrationTest {
 
     /**
      * Reads the real instance: pack 4.0.3 / file 10203019 / server files 10203038 /
-     * Forge 40.3.11, and the five added mods sorted by side.
+     * Forge 40.3.11, and the four added mods sorted by side (the shaderpack is left out).
      */
     @Test
     void readsTheRealInstance() {
@@ -51,16 +52,16 @@ class RealInstanceIntegrationTest {
         final InstanceInfo instance = instanceResult.getValue();
         assertEquals(1503412, instance.packProjectId());
         assertEquals(10203019, instance.packFileId());
-        assertEquals(10203038, instance.serverFilesFileId());
+        assertEquals(OptionalInt.of(10203038), instance.serverFilesFileId());
         assertEquals("Vault Hunters Third Edition Remastered", instance.packName());
         assertEquals("4.0.3", instance.packVersion());
         assertEquals("1.18.2", instance.minecraftVersion());
-        assertEquals("40.3.11", instance.forgeVersion());
+        assertEquals("40.3.11", instance.modLoaderVersion());
 
         final List<ModReference> addedMods = instance.addedMods();
-        assertEquals(5, addedMods.size());
+        assertEquals(4, addedMods.size());
         assertEquals(
-                Set.of(274259, 1023364, 361977, 817461, 678384),
+                Set.of(274259, 1023364, 361977, 817461),
                 addedMods.stream().map(ModReference::projectId).collect(Collectors.toSet()));
 
         final OperationResult<ModClassification> classificationResult =
@@ -75,10 +76,6 @@ class RealInstanceIntegrationTest {
                 Set.of(361977, 817461),
                 classification.getModsForSide(ModSide.CLIENT)
                         .stream().map(ModReference::projectId).collect(Collectors.toSet()));
-        assertEquals(
-                List.of(678384),
-                classification.getModsForSide(ModSide.SHADERPACK)
-                        .stream().map(ModReference::projectId).toList());
         assertEquals(List.of(), classification.unknownMods());
     }
 
@@ -103,11 +100,11 @@ class RealInstanceIntegrationTest {
         final InstanceInfo instance = instanceResult.getValue();
         assertEquals(pack.packProjectId(), instance.packProjectId());
         assertEquals(pack.packFileId(), instance.packFileId());
-        assertEquals(pack.serverFiles().fileId(), instance.serverFilesFileId());
+        assertEquals(OptionalInt.of(pack.serverFiles().fileId()), instance.serverFilesFileId());
         assertEquals(pack.packName(), instance.packName());
         assertEquals(pack.packVersion(), instance.packVersion());
         assertEquals(pack.minecraftVersion(), instance.minecraftVersion());
-        assertEquals(pack.modLoaderVersion(), instance.forgeVersion());
+        assertEquals(pack.modLoaderVersion(), instance.modLoaderVersion());
         // The pack's both-sides mods are exactly the instance's "both" mods.
         final OperationResult<ModClassification> classificationResult =
                 new ModClassificationService().classifyAll(instance.addedMods());

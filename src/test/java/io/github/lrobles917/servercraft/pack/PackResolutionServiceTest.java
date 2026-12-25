@@ -1,6 +1,7 @@
 package io.github.lrobles917.servercraft.pack;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -12,6 +13,9 @@ import java.util.List;
 import java.util.Optional;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
+import io.github.lrobles917.servercraft.core.UserFacingError;
+import io.github.lrobles917.servercraft.instance.InstanceFixtures;
+import io.github.lrobles917.servercraft.settings.WorldType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -84,5 +88,57 @@ class PackResolutionServiceTest {
         assertTrue(packResult.isFailure());
         assertEquals("CurseForge instance could not be read", packResult.getError().getErrorTitle());
         assertTrue(packResult.getError().getSuggestedAction().contains("built-in pack"));
+    }
+
+    private static PackResolutionService resolutionWithJava(final OperationResult<Integer> javaVersion) {
+        return new PackResolutionService(new ModClassificationService(), minecraftVersion -> javaVersion);
+    }
+
+    @Test
+    void aPackServerCraftDoesNotKnowIsResolvedFromItsInstanceAlone(@TempDir final Path instanceDirectory)
+            throws IOException {
+        InstanceFixtures.writeOtherPack(instanceDirectory, """
+                { "addonID": 274259, "name": "Carry On", "installedFile": { "id": 77 } },
+                { "addonID": 999999, "name": "Mystery Mod", "installedFile": { "id": 111 } }
+                """);
+
+        final ResolvedPack pack = resolutionWithJava(OperationResult.success(21))
+                .resolvePack(Optional.of(instanceDirectory)).getValue();
+
+        final PackDefinition definition = pack.definition();
+        assertEquals(1728576, definition.packProjectId());
+        assertEquals(ServerFiles.createFromFileId(10215995), definition.serverFiles());
+        assertEquals(ModLoader.NEOFORGE, definition.modLoader());
+        assertEquals(21, definition.javaVersion());
+        assertEquals(WorldType.FROM_PACK, definition.getOfferedWorldTypes().getFirst());
+        assertEquals(List.of(), definition.bothSidesMods());
+        assertFalse(definition.hasVoiceChat());
+        assertEquals(List.of(new ModReference(274259, 77, "Carry On")), pack.serverMods());
+        assertEquals(List.of(new ModReference(999999, 111, "Mystery Mod")), pack.unknownMods());
+    }
+
+    @Test
+    void aPackWithoutServerFilesSaysSo(@TempDir final Path instanceDirectory) throws IOException {
+        InstanceFixtures.writeOtherPack(instanceDirectory, "");
+        final Path instanceFile = instanceDirectory.resolve("minecraftinstance.json");
+        Files.writeString(instanceFile, Files.readString(instanceFile)
+                .replace("\"serverPackFileId\": 10215995, \"alternateFileId\": 5", "\"serverPackFileId\": 0"));
+
+        final OperationResult<ResolvedPack> packResult =
+                resolutionWithJava(OperationResult.success(21)).resolvePack(Optional.of(instanceDirectory));
+
+        assertEquals("No server files for this pack", packResult.getError().getErrorTitle());
+        assertTrue(packResult.getError().getErrorMessage().contains("Ambient Odyssey"));
+    }
+
+    @Test
+    void notKnowingTheJavaVersionIsAReadableError(@TempDir final Path instanceDirectory) throws IOException {
+        InstanceFixtures.writeOtherPack(instanceDirectory, "");
+
+        final OperationResult<ResolvedPack> packResult = resolutionWithJava(
+                OperationResult.failure(new UserFacingError("No connection", "x", "", "")))
+                .resolvePack(Optional.of(instanceDirectory));
+
+        assertEquals("No connection", packResult.getError().getErrorTitle());
     }
 }

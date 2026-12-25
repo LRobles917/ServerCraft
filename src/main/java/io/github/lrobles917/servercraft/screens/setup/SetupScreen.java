@@ -1,7 +1,5 @@
 package io.github.lrobles917.servercraft.screens.setup;
 
-import java.io.File;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
@@ -16,10 +14,13 @@ import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Screen;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.pack.ModSide;
+import io.github.lrobles917.servercraft.pack.PackDefinition;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
+import io.github.lrobles917.servercraft.profile.ServerProfile;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.TunnelAddresses;
 import io.github.lrobles917.servercraft.settings.WorldType;
+import io.github.lrobles917.servercraft.ui.ModSidesDialog;
 import io.github.lrobles917.servercraft.ui.ThemeSwitcher;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -32,7 +33,6 @@ import javafx.scene.control.PasswordField;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
-import javafx.scene.control.TitledPane;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
@@ -40,19 +40,17 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
-import javafx.stage.DirectoryChooser;
 
 /**
  * The setup screen, shown on first run and from the server screen's Settings button.
- * Four sections: the user's own CurseForge API key; the server's name in the server
- * list and its world type ({@link WorldTypeControl}, Sky Vaults by default); who can join (whitelist and
- * operators); and, optionally, play over the internet through playit.gg tunnels (#8):
- * the agent's secret key and the game and voice chat addresses. A collapsed Advanced
- * section takes the owner's optional CurseForge
- * instance folder, with a Browse button and a line saying what the folder holds.
- * Saving asks about added mods ServerCraft doesn't know ({@link ModSidesDialog}), then
- * runs {@link SetupService}, which writes the server's settings, the {@code .env}
- * once, and the generated compose.yaml.
+ * Five sections: the user's own CurseForge API key; the pack ({@link PackControl}), the
+ * built-in one or a CurseForge instance, with a line saying what it holds; the server's
+ * name in the server list and its world type ({@link WorldTypeControl}); who can join
+ * (whitelist and operators); and, optionally, play over the internet through playit.gg
+ * tunnels (#8): the agent's secret key and the game and voice chat addresses. Saving asks
+ * about added mods ServerCraft doesn't know ({@link ModSidesDialog}), then runs
+ * {@link SetupService}, which writes the server's settings, the {@code .env} once, and the
+ * generated compose.yaml.
  */
 public final class SetupScreen extends Screen {
 
@@ -72,15 +70,17 @@ public final class SetupScreen extends Screen {
     private final TextField motdField = new TextField();
     private final TextArea whitelistField = new TextArea();
     private final TextArea operatorsField = new TextArea();
-    private final TextField instanceDirectoryField = new TextField();
     private final PasswordField playitKeyField = new PasswordField();
     private final CheckBox removePlayitKeyCheckBox = new CheckBox("Turn the tunnel off and forget the key");
     private final TextField gameTunnelField = new TextField();
     private final TextField voiceTunnelField = new TextField();
-    private final Label instanceCheckLabel = new Label();
+    private final Label packCheckLabel = new Label();
+    private final VBox worldTypeBox = new VBox();
+    private final Button saveButton = new Button("Save and continue");
+    private PackControl packControl;
     private WorldTypeControl worldTypeControl;
-
-    private String lastCheckedInstanceText = "";
+    /** The pack the form is filled in for, so its world types and default name follow the choice. */
+    private PackDefinition shownPack;
 
     /**
      * @param appPaths             the per-OS paths the setup saves into
@@ -110,14 +110,15 @@ public final class SetupScreen extends Screen {
 
     @Override
     protected Parent createRootNode() {
-        final OperationResult<ServerSettings> settingsResult = setupService.loadSettings();
-        if (settingsResult.isFailure()) {
+        final OperationResult<ServerProfile> serverResult = setupService.loadServer();
+        if (serverResult.isFailure()) {
             // The form shows the defaults, and saving fails with the same error, so the file stays.
-            errorReporter.reportError(settingsResult.getError());
+            errorReporter.reportError(serverResult.getError());
         }
-        final ServerSettings currentSettings = settingsResult.isSuccess()
-                ? settingsResult.getValue()
-                : ServerSettings.defaultSettings();
+        final ServerProfile server = serverResult.isSuccess()
+                ? serverResult.getValue()
+                : new ServerProfile("", "", "", ServerSettings.defaultSettings(), Optional.empty());
+        final ServerSettings currentSettings = server.settings();
         final OperationResult<String> storedKeyResult = new EnvFileService()
                 .readCurseForgeApiKey(appPaths.getDataDirectory().resolve(".env"));
         final boolean isKeyStored = storedKeyResult.isSuccess()
@@ -135,7 +136,6 @@ public final class SetupScreen extends Screen {
         titleRow.setAlignment(Pos.CENTER_LEFT);
         final VBox headerBox = new VBox(4, titleRow, subtitleLabel);
 
-        final Button saveButton = new Button("Save and continue");
         saveButton.getStyleClass().add("primary-button");
         saveButton.setDefaultButton(true);
         saveButton.setOnAction(ignoredEvent -> saveSetup(currentSettings));
@@ -148,10 +148,10 @@ public final class SetupScreen extends Screen {
         final VBox columnBox = new VBox(
                 headerBox,
                 createKeySection(isKeyStored),
-                createServerSection(currentSettings),
+                createPackSection(server),
+                createServerSection(server),
                 createPlayersSection(currentSettings),
-                createInternetSection(currentSettings, setupService.isPlayitKeyStored()),
-                createAdvancedSection(currentSettings));
+                createInternetSection(currentSettings, setupService.isPlayitKeyStored()));
         columnBox.getStyleClass().add("setup-column");
         columnBox.setMaxWidth(640);
 
@@ -164,9 +164,8 @@ public final class SetupScreen extends Screen {
         scrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         scrollPane.getStyleClass().add("setup-scroll");
 
-        if (!instanceDirectoryField.getText().isBlank()) {
-            checkInstanceFolder();
-        }
+        checkPack(server);
+        listPacks();
         // Save stays visible at the bottom however short the window is; the form scrolls.
         final BorderPane screenPane = new BorderPane(scrollPane);
         screenPane.setBottom(footerBar);
@@ -193,22 +192,42 @@ public final class SetupScreen extends Screen {
                 keyNoteRow);
     }
 
-    private VBox createServerSection(final ServerSettings currentSettings) {
-        motdField.setText(currentSettings.motd());
-        motdField.setPromptText("The server's name in the server list");
+    private VBox createPackSection(final ServerProfile server) {
+        packControl = new PackControl(setupService.getCurrentPackChoice(server), () -> checkPack(server));
+        packCheckLabel.setWrapText(true);
+        packCheckLabel.setMaxWidth(Double.MAX_VALUE);
+        return createSectionCard("2 \u00b7 PACK",
+                createFieldLabel("What the server runs"),
+                packControl.getRootNode(),
+                packCheckLabel,
+                createFieldNote("The list has the packs you installed with CurseForge on this PC. The server"
+                        + " also gets the mods you added to one, if players need them too."));
+    }
 
-        worldTypeControl = new WorldTypeControl(
-                setupService.getPackDefinition().getOfferedWorldTypes(), currentSettings.worldType());
+    private VBox createServerSection(final ServerProfile server) {
+        motdField.setText(server.settings().motd());
+        motdField.setPromptText("The server's name in the server list");
+        shownPack = server.getPackDefinition();
+        showWorldTypes(server);
 
         final Label worldTypeNote = new Label("only used when the world is first created");
         worldTypeNote.getStyleClass().add("field-note");
         final HBox worldTypeLabelRow = new HBox(8, createFieldLabel("World type"), worldTypeNote);
         worldTypeLabelRow.setAlignment(Pos.BASELINE_LEFT);
-        return createSectionCard("2 \u00b7 SERVER",
+        return createSectionCard("3 \u00b7 SERVER",
                 createFieldLabel("Name in the server list"),
                 motdField,
                 worldTypeLabelRow,
-                worldTypeControl.getRootNode());
+                worldTypeBox);
+    }
+
+    /** Lists the shown pack's world types, on the server's own when it is still the server's pack. */
+    private void showWorldTypes(final ServerProfile server) {
+        final List<WorldType> offeredTypes = shownPack.getOfferedWorldTypes();
+        final boolean isServersPack = shownPack.packProjectId() == server.getPackDefinition().packProjectId();
+        worldTypeControl = new WorldTypeControl(
+                offeredTypes, isServersPack ? server.settings().worldType() : offeredTypes.getFirst());
+        worldTypeBox.getChildren().setAll(worldTypeControl.getRootNode());
     }
 
     private VBox createPlayersSection(final ServerSettings currentSettings) {
@@ -233,14 +252,15 @@ public final class SetupScreen extends Screen {
         operatorsColumn.setPrefWidth(0);
         final HBox playersRow = new HBox(12, whitelistColumn, operatorsColumn);
 
-        return createSectionCard("3 \u00b7 WHO CAN JOIN", playersRow);
+        return createSectionCard("4 \u00b7 WHO CAN JOIN", playersRow);
     }
 
     private VBox createInternetSection(final ServerSettings currentSettings, final boolean isPlayitKeyStored) {
         final Label sectionNote = createFieldNote("Friends outside your network join through free playit.gg"
                 + " tunnels. Leave this empty to play on your own network only.");
 
-        playitKeyField.setPromptText(isPlayitKeyStored ? "Stored. Leave empty to keep it" : "Paste the agent's secret key");
+        playitKeyField.setPromptText(
+                isPlayitKeyStored ? "Stored. Leave empty to keep it" : "Paste the agent's secret key");
         final Hyperlink playitLink = new Hyperlink("Get a key on playit.gg \u2197");
         playitLink.getStyleClass().add("web-link");
         playitLink.setOnAction(ignoredEvent -> {
@@ -272,7 +292,7 @@ public final class SetupScreen extends Screen {
         voiceColumn.setPrefWidth(0);
         final HBox addressRow = new HBox(12, gameColumn, voiceColumn);
 
-        return createSectionCard("4 \u00b7 PLAY OVER THE INTERNET (OPTIONAL)",
+        return createSectionCard("5 \u00b7 PLAY OVER THE INTERNET (OPTIONAL)",
                 sectionNote,
                 keyLabelRow,
                 playitKeyField,
@@ -280,105 +300,62 @@ public final class SetupScreen extends Screen {
                 addressRow);
     }
 
-    private TitledPane createAdvancedSection(final ServerSettings currentSettings) {
-        currentSettings.instanceDirectory()
-                .ifPresent(instanceDirectory -> instanceDirectoryField.setText(instanceDirectory.toString()));
-        instanceDirectoryField.setPromptText("Empty on a machine without one, e.g. a friend's");
-        instanceDirectoryField.setOnAction(ignoredEvent -> checkInstanceFolder());
-        instanceDirectoryField.focusedProperty().addListener((observable, wasFocused, isFocused) -> {
-            if (!isFocused) {
-                checkInstanceFolder();
-            }
-        });
-        HBox.setHgrow(instanceDirectoryField, Priority.ALWAYS);
-
-        final Button browseButton = new Button("Browse\u2026");
-        browseButton.setOnAction(ignoredEvent -> chooseInstanceFolder(browseButton));
-        final HBox folderRow = new HBox(8, instanceDirectoryField, browseButton);
-
-        instanceCheckLabel.setWrapText(true);
-        instanceCheckLabel.setMaxWidth(Double.MAX_VALUE);
-        instanceCheckLabel.managedProperty().bind(instanceCheckLabel.visibleProperty());
-        instanceCheckLabel.setVisible(false);
-
-        final VBox advancedContent = new VBox(8,
-                createFieldNote("Only for the owner's machine. Choose the pack's folder in CurseForge"
-                        + " (it holds minecraftinstance.json). The server then follows your pack version"
-                        + " and picks up mods you added that both sides need. Leave it empty on a"
-                        + " friend's machine."),
-                folderRow,
-                instanceCheckLabel);
-
-        final TitledPane advancedPane = new TitledPane(
-                "Advanced: use my CurseForge instance (optional)", advancedContent);
-        advancedPane.getStyleClass().add("advanced-pane");
-        advancedPane.setAnimated(false);
-        advancedPane.setExpanded(currentSettings.instanceDirectory().isPresent());
-        return advancedPane;
-    }
-
-    private void chooseInstanceFolder(final Button browseButton) {
-        final DirectoryChooser folderChooser = new DirectoryChooser();
-        folderChooser.setTitle("Choose the pack's CurseForge instance folder");
-        findExistingFolder(instanceDirectoryField.getText().trim())
-                .ifPresent(existingFolder -> folderChooser.setInitialDirectory(existingFolder.toFile()));
-        final File chosenFolder = folderChooser.showDialog(browseButton.getScene().getWindow());
-        if (chosenFolder != null) {
-            instanceDirectoryField.setText(chosenFolder.getAbsolutePath());
-            checkInstanceFolder();
-        }
-    }
-
-    private static Optional<Path> findExistingFolder(final String folderText) {
-        if (folderText.isEmpty()) {
-            return Optional.empty();
-        }
-        try {
-            Path candidateFolder = Path.of(folderText);
-            while (candidateFolder != null && !Files.isDirectory(candidateFolder)) {
-                candidateFolder = candidateFolder.getParent();
-            }
-            return Optional.ofNullable(candidateFolder);
-        } catch (final RuntimeException invalidPath) {
-            return Optional.empty();
-        }
-    }
-
-    private void checkInstanceFolder() {
-        final String folderText = instanceDirectoryField.getText().trim();
-        if (folderText.equals(lastCheckedInstanceText)) {
-            return;
-        }
-        lastCheckedInstanceText = folderText;
-        if (folderText.isEmpty()) {
-            instanceCheckLabel.setVisible(false);
-            return;
-        }
-        showInstanceCheck("Checking the folder\u2026", CHECK_PENDING_STYLE);
+    private void listPacks() {
         backgroundTaskRunner.runInBackground(
-                () -> setupService.checkInstanceFolder(Path.of(folderText)),
+                () -> OperationResult.success(setupService.listPackChoices()),
+                choicesResult -> {
+                    if (choicesResult.isSuccess()) {
+                        packControl.showChoices(choicesResult.getValue());
+                    }
+                });
+    }
+
+    /**
+     * Says what the chosen pack is, and fills in the parts of the form that depend on it.
+     * Saving waits for that, so a world type of one pack is never saved with another.
+     */
+    private void checkPack(final ServerProfile server) {
+        final Optional<Path> chosenDirectory = packControl.getChosenInstanceDirectory();
+        showPackCheck("Checking the pack\u2026", CHECK_PENDING_STYLE);
+        saveButton.setDisable(true);
+        backgroundTaskRunner.runInBackground(
+                () -> setupService.checkPack(chosenDirectory),
                 checkResult -> {
-                    if (!folderText.equals(instanceDirectoryField.getText().trim())) {
+                    if (!chosenDirectory.equals(packControl.getChosenInstanceDirectory())) {
                         return;
                     }
+                    saveButton.setDisable(false);
                     if (checkResult.isSuccess()) {
-                        showInstanceCheck("\u2713 " + checkResult.getValue(), CHECK_FOUND_STYLE);
+                        showPackCheck("\u2713 " + checkResult.getValue().summary(), CHECK_FOUND_STYLE);
+                        showPack(server, checkResult.getValue().definition());
                         return;
                     }
                     final UserFacingError checkError = checkResult.getError();
-                    showInstanceCheck("\u26a0 " + checkError.getErrorMessage()
+                    showPackCheck("\u26a0 " + checkError.getErrorMessage()
                             + (checkError.getSuggestedAction().isBlank()
                                     ? "" : " " + checkError.getSuggestedAction()),
                             CHECK_PROBLEM_STYLE);
                 });
     }
 
-    private void showInstanceCheck(final String checkText, final String checkStyle) {
-        instanceCheckLabel.getStyleClass().removeAll(
+    private void showPack(final ServerProfile server, final PackDefinition chosenPack) {
+        final PackDefinition previousPack = shownPack;
+        shownPack = chosenPack;
+        if (previousPack.packProjectId() == chosenPack.packProjectId()) {
+            return;
+        }
+        // A name the owner typed stays; the one made from the pack's name follows the pack.
+        if (motdField.getText().trim().equals(ServerSettings.createDefaultMotd(previousPack.packName()))) {
+            motdField.setText(ServerSettings.createDefaultMotd(chosenPack.packName()));
+        }
+        showWorldTypes(server);
+    }
+
+    private void showPackCheck(final String checkText, final String checkStyle) {
+        packCheckLabel.getStyleClass().removeAll(
                 CHECK_PENDING_STYLE, CHECK_FOUND_STYLE, CHECK_PROBLEM_STYLE);
-        instanceCheckLabel.getStyleClass().add(checkStyle);
-        instanceCheckLabel.setText(checkText);
-        instanceCheckLabel.setVisible(true);
+        packCheckLabel.getStyleClass().add(checkStyle);
+        packCheckLabel.setText(checkText);
     }
 
     private static VBox createSectionCard(final String headingText, final Node... sectionContent) {
@@ -409,7 +386,7 @@ public final class SetupScreen extends Screen {
             errorReporter.reportError(worldTypeResult.getError());
             return;
         }
-        final String instanceDirectoryText = instanceDirectoryField.getText().trim();
+        final Optional<Path> instanceDirectory = packControl.getChosenInstanceDirectory();
         final String motdText = motdField.getText().trim();
         final List<String> whitelistedPlayers = splitLines(whitelistField.getText());
         final List<String> operators = splitLines(operatorsField.getText());
@@ -418,16 +395,14 @@ public final class SetupScreen extends Screen {
         final boolean removePlayitKey = removePlayitKeyCheckBox.isSelected();
         final TunnelAddresses tunnelAddresses = new TunnelAddresses(
                 Optional.of(gameTunnelField.getText()), Optional.of(voiceTunnelField.getText()));
-        askAboutUnknownMods(instanceDirectoryText, () -> backgroundTaskRunner.runInBackground(
+        askAboutUnknownMods(instanceDirectory, () -> backgroundTaskRunner.runInBackground(
                 () -> setupService.saveSetup(new ServerSettings(
-                        parseInstanceDirectory(instanceDirectoryText),
+                        instanceDirectory,
                         currentSettings.memoryGigabytes(),
                         worldTypeResult.getValue(),
                         currentSettings.gamePort(),
                         currentSettings.voicePort(),
-                        motdText.isEmpty()
-                                ? ServerSettings.createDefaultMotd(setupService.getPackDefinition().packName())
-                                : motdText,
+                        motdText,
                         whitelistedPlayers,
                         operators,
                         currentSettings.difficulty(),
@@ -446,9 +421,9 @@ public final class SetupScreen extends Screen {
      * Asks about added mods ServerCraft doesn't know, remembers the answers, then goes on.
      * Cancelling stops there, with nothing saved.
      */
-    private void askAboutUnknownMods(final String instanceDirectoryText, final Runnable continueSaving) {
+    private void askAboutUnknownMods(final Optional<Path> instanceDirectory, final Runnable continueSaving) {
         backgroundTaskRunner.runInBackground(
-                () -> setupService.findUnknownMods(parseInstanceDirectory(instanceDirectoryText)),
+                () -> setupService.findUnknownMods(instanceDirectory),
                 unknownModsResult -> {
                     if (unknownModsResult.isFailure()) {
                         errorReporter.reportError(unknownModsResult.getError());
@@ -461,7 +436,7 @@ public final class SetupScreen extends Screen {
                     new ModSidesDialog(
                             unknownModsResult.getValue(),
                             setupService.getOwnerModSidesFile(),
-                            instanceDirectoryField.getScene().getWindow())
+                            motdField.getScene().getWindow())
                             .showAndWait()
                             .ifPresent(chosenSides -> saveModSides(chosenSides, continueSaving));
                 });
@@ -477,10 +452,6 @@ public final class SetupScreen extends Screen {
                     }
                     continueSaving.run();
                 });
-    }
-
-    private static Optional<Path> parseInstanceDirectory(final String instanceDirectoryText) {
-        return instanceDirectoryText.isEmpty() ? Optional.empty() : Optional.of(Path.of(instanceDirectoryText));
     }
 
     private static List<String> splitLines(final String fieldText) {

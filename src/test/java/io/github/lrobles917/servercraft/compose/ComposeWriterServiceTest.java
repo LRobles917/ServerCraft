@@ -57,7 +57,7 @@ class ComposeWriterServiceTest {
     private static String generateFor(final ResolvedPack pack, final WorldType worldType) {
         final ServerSettings settings = new ServerSettings(
                 Optional.empty(), Optional.empty(), worldType, 25565, 24454,
-                "Another server", List.of(), List.of(), "normal", 10);
+                "Another server", List.of(), List.of(), Optional.of("normal"), Optional.of(10));
         final OperationResult<String> yamlResult = new ComposeWriterService(true).generateComposeYaml(
                 settings, pack, new MemoryAllocation(6, "chosen by you", MemorySource.SETTINGS), LINUX_PATHS, false);
         assertTrue(yamlResult.isSuccess());
@@ -201,7 +201,7 @@ class ComposeWriterServiceTest {
     void theSettingsChooseTheWorldTypePortsMemoryAndMotd() {
         final ServerSettings customSettings = new ServerSettings(
                 Optional.empty(), Optional.of(6), WorldType.NORMAL, 25599, 24499,
-                "Our \"vault\" \\ nights", List.of(), List.of(), "hard", 12);
+                "Our \"vault\" \\ nights", List.of(), List.of(), Optional.of("hard"), Optional.of(12));
 
         final OperationResult<String> yamlResult = new ComposeWriterService(false)
                 .generateComposeYaml(
@@ -302,5 +302,20 @@ class ComposeWriterServiceTest {
         assertTrue(writeResult.isSuccess());
         assertEquals(yamlResult.getValue(),
                 Files.readString(dataDirectory.resolve("compose.yaml")));
+    }
+
+    @Test
+    void whatThePackDecidesIsLeftOutSoItsServerPropertiesStay() {
+        final ServerSettings settings = ServerSettings.defaultSettings()
+                .createSettingsForNewServer(Optional.empty(), "Another server", WorldType.FROM_PACK)
+                .withPackDefaults();
+
+        final String yaml = new ComposeWriterService(true).generateComposeYaml(
+                settings, packOn(ModLoader.NEOFORGE, "21.1.268", "1.21.1", 21),
+                new MemoryAllocation(6, "chosen by you", MemorySource.SETTINGS), LINUX_PATHS, false).getValue();
+
+        for (final String variable : List.of("LEVEL_TYPE", "DIFFICULTY", "VIEW_DISTANCE")) {
+            assertFalse(yaml.contains(variable), yaml);
+        }
     }
 }

@@ -17,6 +17,8 @@ import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
+import io.github.lrobles917.servercraft.pack.ResolvedPack;
+import io.github.lrobles917.servercraft.profile.ProfilePackService;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.profile.ServerProfile;
@@ -34,6 +36,8 @@ import org.junit.jupiter.api.io.TempDir;
 class ProfileSwitchServiceTest {
 
     private static final String SECOND_NAME = "Second world";
+    private static final ResolvedPack BUILT_IN_PACK =
+            new PackResolutionService(new ModClassificationService()).resolvePack(Optional.empty()).getValue();
 
     @TempDir
     Path homeDirectory;
@@ -58,16 +62,17 @@ class ProfileSwitchServiceTest {
                 "Linux", homeDirectory));
         assertTrue(profileStore.saveActiveSettings(new ServerSettings(
                 Optional.empty(), Optional.of(9), WorldType.SKY_VAULTS, 25565, 24454, "Our vault server",
-                List.of("PlayerOne"), List.of(), "normal", 10)).isSuccess());
+                List.of("PlayerOne"), List.of(), Optional.of("normal"), Optional.of(10))).isSuccess());
         firstId = profileStore.readActiveProfileId().getValue();
-        assertTrue(profileStore.createProfile(SECOND_NAME).isSuccess());
+        assertTrue(profileStore.createProfile(SECOND_NAME, BUILT_IN_PACK, Optional.empty()).isSuccess());
     }
 
     private OperationResult<ServerProfile> switchTo(final String nameOrId) {
         return new ProfileSwitchService(
                 profileStore, () -> runningAnswer, new ComposeWriterService(true),
                 new MemoryAllocationService(() -> "MemAvailable:   11739612 kB\n", OptionalLong::empty),
-                new PackResolutionService(new ModClassificationService()), Map.of())
+                new ProfilePackService(profileStore, new PackResolutionService(new ModClassificationService())),
+                Map.of())
                 .switchToProfile(nameOrId);
     }
 

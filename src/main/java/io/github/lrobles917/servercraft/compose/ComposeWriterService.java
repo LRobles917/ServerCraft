@@ -140,15 +140,21 @@ public final class ComposeWriterService implements Service {
         yaml.append("      MEMORY: ").append(memory.gigabytes()).append("G\n");
         yaml.append("      USE_AIKAR_FLAGS: \"TRUE\"\n");
         yaml.append("      ALLOW_FLIGHT: \"TRUE\"\n");
-        yaml.append("      LEVEL_TYPE: ").append(settings.worldType().getLevelTypeFor(definition.minecraftVersion())).append("\n");
+        // What isn't set here stays as the pack's own server.properties has it.
+        final String levelType = settings.worldType().getLevelTypeFor(definition.minecraftVersion());
+        if (!levelType.isBlank()) {
+            yaml.append("      LEVEL_TYPE: ").append(levelType).append("\n");
+        }
         yaml.append("      MOTD: \"").append(yamlQuote(settings.motd())).append("\"\n");
         yaml.append("      ONLINE_MODE: \"TRUE\"\n");
         yaml.append("      ENABLE_WHITELIST: \"TRUE\"\n");
         yaml.append("      ENFORCE_WHITELIST: \"TRUE\"\n");
         yaml.append("      # RCON stays inside the container: the port is never published.\n");
         yaml.append("      RCON_PASSWORD: ${RCON_PASSWORD}\n");
-        yaml.append("      DIFFICULTY: \"").append(settings.difficulty()).append("\"\n");
-        yaml.append("      VIEW_DISTANCE: \"").append(settings.viewDistance()).append("\"\n");
+        settings.difficulty().ifPresent(difficulty ->
+                yaml.append("      DIFFICULTY: \"").append(difficulty).append("\"\n"));
+        settings.viewDistance().ifPresent(viewDistance ->
+                yaml.append("      VIEW_DISTANCE: \"").append(viewDistance).append("\"\n"));
         yaml.append("    mem_limit: ")
                 .append(memory.gigabytes() + definition.memoryGuidance().containerOverheadGigabytes()).append("g\n");
         yaml.append("    stop_grace_period: ").append(STOP_GRACE_PERIOD).append("\n");

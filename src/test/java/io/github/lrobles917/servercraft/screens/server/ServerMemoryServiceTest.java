@@ -11,7 +11,6 @@ import java.util.Optional;
 import java.util.OptionalLong;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
-import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.settings.MemoryAllocationService;
@@ -42,7 +41,7 @@ class ServerMemoryServiceTest {
         assertTrue(profileStore.saveActiveSettings(ServerSettings.defaultSettings()).isSuccess());
         return new ServerMemoryService(
                 profileStore, new MemoryAllocationService(() -> meminfoText, OptionalLong::empty),
-                BuiltInPackSource.getPackDefinition().memoryGuidance(), environment);
+                environment);
     }
 
     @Test

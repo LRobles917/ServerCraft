@@ -11,14 +11,14 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 
 import io.github.lrobles917.servercraft.compose.EnvFileService;
 import io.github.lrobles917.servercraft.compose.HostPaths;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.UserFacingError;
-import io.github.lrobles917.servercraft.pack.ModClassificationService;
-import io.github.lrobles917.servercraft.pack.PackResolutionService;
+import io.github.lrobles917.servercraft.pack.BuiltInPackSource;
 import io.github.lrobles917.servercraft.runtime.CommandOutput;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
 import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
@@ -50,8 +50,7 @@ class PreflightServiceTest {
         return new PreflightService(
                 new ContainerRuntimeService(runner, "Linux"),
                 new EnvFileService(),
-                new MemoryAllocationService(() -> meminfoText, OptionalLong::empty),
-                new PackResolutionService(new ModClassificationService()));
+                new MemoryAllocationService(() -> meminfoText, OptionalLong::empty));
     }
 
     private static HostPaths hostPaths(final Path dataDirectory, final Path cacheDirectory) {
@@ -60,9 +59,9 @@ class PreflightServiceTest {
 
     private static ServerSettings settingsWithPorts(final int gamePort, final int voicePort) {
         return new ServerSettings(
-                java.util.Optional.empty(), java.util.Optional.empty(),
+                Optional.empty(), Optional.empty(),
                 io.github.lrobles917.servercraft.settings.WorldType.SKY_VAULTS,
-                gamePort, voicePort, "test motd", List.of(), List.of(), "normal", 10);
+                gamePort, voicePort, "test motd", List.of(), List.of(), Optional.of("normal"), Optional.of(10));
     }
 
     private static void writeApiKey(final Path dataDirectory) throws IOException {
@@ -84,7 +83,8 @@ class PreflightServiceTest {
 
         final OperationResult<PreflightReport> reportResult = preflight(
                 runnerWithNothing(), PLENTY_OF_MEMORY)
-                .runPreflight(settingsWithPorts(45565, 45454), hostPaths(dataDirectory, cacheDirectory));
+                .runPreflight(settingsWithPorts(45565, 45454), BuiltInPackSource.getPackDefinition(),
+                        hostPaths(dataDirectory, cacheDirectory));
 
         assertTrue(reportResult.isSuccess());
         final PreflightReport report = reportResult.getValue();
@@ -105,7 +105,8 @@ class PreflightServiceTest {
                         : OperationResult.success(new CommandOutput(1, "failed to connect to the docker API"));
 
         final PreflightReport report = preflight(dockerClosedRunner, PLENTY_OF_MEMORY)
-                .runPreflight(settingsWithPorts(45565, 45454), hostPaths(dataDirectory, cacheDirectory))
+                .runPreflight(settingsWithPorts(45565, 45454), BuiltInPackSource.getPackDefinition(),
+                        hostPaths(dataDirectory, cacheDirectory))
                 .getValue();
 
         assertTrue(!report.isStartable());
@@ -120,7 +121,8 @@ class PreflightServiceTest {
 
         final OperationResult<PreflightReport> reportResult = preflight(
                 runnerWithPodman(), PLENTY_OF_MEMORY)
-                .runPreflight(settingsWithPorts(45565, 45454), hostPaths(dataDirectory, cacheDirectory));
+                .runPreflight(settingsWithPorts(45565, 45454), BuiltInPackSource.getPackDefinition(),
+                        hostPaths(dataDirectory, cacheDirectory));
 
         assertTrue(!reportResult.getValue().isStartable());
         assertTrue(reportResult.getValue().getBlockingIssues().stream()
@@ -135,7 +137,8 @@ class PreflightServiceTest {
 
         final OperationResult<PreflightReport> reportResult = preflight(
                 runnerWithPodman(), PLENTY_OF_MEMORY)
-                .runPreflight(settingsWithPorts(45565, 45454), hostPaths(dataDirectory, cacheDirectory));
+                .runPreflight(settingsWithPorts(45565, 45454), BuiltInPackSource.getPackDefinition(),
+                        hostPaths(dataDirectory, cacheDirectory));
 
         assertTrue(reportResult.getValue().isStartable());
         assertTrue(reportResult.getValue().getWarnings().stream()
@@ -155,7 +158,8 @@ class PreflightServiceTest {
 
         final OperationResult<PreflightReport> reportResult = preflight(
                 runnerWithPodman(), PLENTY_OF_MEMORY)
-                .runPreflight(settingsWithPorts(45565, 45454), hostPaths(dataDirectory, cacheDirectory));
+                .runPreflight(settingsWithPorts(45565, 45454), BuiltInPackSource.getPackDefinition(),
+                        hostPaths(dataDirectory, cacheDirectory));
 
         assertTrue(reportResult.getValue().isStartable());
         assertTrue(reportResult.getValue().getWarnings().isEmpty());
@@ -170,13 +174,14 @@ class PreflightServiceTest {
         Files.createDirectories(zipFile.getParent());
         Files.write(zipFile, new byte[] {1, 2, 3});
         final ServerSettings largeMemory = new ServerSettings(
-                java.util.Optional.empty(), java.util.Optional.of(12),
+                Optional.empty(), Optional.of(12),
                 io.github.lrobles917.servercraft.settings.WorldType.SKY_VAULTS,
-                45565, 45454, "test motd", List.of(), List.of(), "normal", 10);
+                45565, 45454, "test motd", List.of(), List.of(), Optional.of("normal"), Optional.of(10));
 
         final OperationResult<PreflightReport> reportResult = preflight(
                 runnerWithPodman(), TIGHT_MEMORY)
-                .runPreflight(largeMemory, hostPaths(dataDirectory, cacheDirectory));
+                .runPreflight(largeMemory, BuiltInPackSource.getPackDefinition(),
+                        hostPaths(dataDirectory, cacheDirectory));
 
         assertTrue(reportResult.getValue().isStartable());
         assertTrue(reportResult.getValue().getWarnings().stream()
@@ -197,7 +202,8 @@ class PreflightServiceTest {
 
             final OperationResult<PreflightReport> reportResult = preflight(
                     runnerWithPodman(), PLENTY_OF_MEMORY)
-                    .runPreflight(busyPortSettings, hostPaths(dataDirectory, cacheDirectory));
+                    .runPreflight(busyPortSettings, BuiltInPackSource.getPackDefinition(),
+                        hostPaths(dataDirectory, cacheDirectory));
 
             assertTrue(!reportResult.getValue().isStartable());
             assertTrue(reportResult.getValue().getBlockingIssues().stream()

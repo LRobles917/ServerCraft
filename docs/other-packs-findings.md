@@ -49,10 +49,11 @@ The author asks for 8 GB at least and recommends 10 GB.
 - **Server files:** Ambient Odyssey's client file has both `serverPackFileId` and
   `alternateFileId`. Vault Hunters has only `alternateFileId`. A pack without server files can
   leave `serverPackFileId` out completely.
-- **Mods that can't be downloaded:** CurseForge gives no download link for a mod whose author
-  turned off downloads by other apps. That was 8 of the custom profile's 169 add-ons, exactly
-  the ones the instance marks `allowModDistribution: false`. `CURSEFORGE_FILES` can't fetch
-  these. The jar has to come from the instance.
+- **Mods without a download link:** CurseForge gives none for a mod whose author turned off
+  downloads by other apps. That was 8 of the custom profile's 169 add-ons, exactly the ones the
+  instance marks `allowModDistribution: false`. The server image's `CURSEFORGE_FILES` downloads
+  them anyway (checked in #41 with Armor Auto Swap and Essential Tweaks), so a server never needs
+  a jar from the instance. Anything that asks CurseForge for the link itself does.
 - **Many files at once:** `POST /v1/mods/files` returned all 169 in one call.
 
 ## What is in an author's server files
@@ -99,8 +100,7 @@ that in Vault Hunters, so the owner still has to be able to change any suggestio
 
 - **#40:** the loader table above. The memory cap becomes heap + 3 GB for big packs.
 - **#41:** use `serverPackFileId`, then `alternateFileId`, and allow both to be missing. Start
-  from the pack's own `server.properties`. Added mods without a download link are copied from
-  the instance.
+  from the pack's own `server.properties`.
 - **#43:** trust the jar first, then the image's list, then the CurseForge tag. Look for
   `name@version` in the error's top lines to name the mod that crashed.
 - **Joining** from a real client is part of finishing #41 and #43.
