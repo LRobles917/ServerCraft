@@ -53,6 +53,11 @@ public final class ComposeWriterService implements Service {
     static final String PLAYIT_SECRET_KEY_CONTAINER_PATH = "/run/secrets/playit-secret-key";
 
     /**
+     * Where the server-files zip appears inside the server's container.
+     */
+    public static final String SERVER_FILES_CONTAINER_PATH = "/packs/server-files.zip";
+
+    /**
      * Long enough for "Stopping! ... All dimensions are saved" (measured at ~8 s in #1),
      * short enough not to hang a shutdown that wedges.
      */
@@ -121,8 +126,9 @@ public final class ComposeWriterService implements Service {
         yaml.append("      VERSION: \"").append(definition.minecraftVersion()).append("\"\n");
         yaml.append("      ").append(definition.modLoader().getComposeVersionVariable())
                 .append(": \"").append(definition.modLoaderVersion()).append("\"\n");
-        yaml.append("      # The pack team's official server-files zip, unpacked into /data on first start.\n");
-        yaml.append("      GENERIC_PACK: /packs/server-files.zip\n");
+        yaml.append("      # The pack team's official server-files zip. ServerCraft unpacks it into /data\n");
+        yaml.append("      # before the start; the image does it when ServerCraft can't write there.\n");
+        yaml.append("      GENERIC_PACK: ").append(SERVER_FILES_CONTAINER_PATH).append("\n");
         if (!curseForgeFiles.isEmpty()) {
             yaml.append("      # Mods on top of the pack, by numeric project:file ID (slugs need search,\n");
             yaml.append("      # which this API key cannot use).\n");
@@ -154,7 +160,7 @@ public final class ComposeWriterService implements Service {
         // podman-compose 1.6.0 parses (checked live in #4's boot test).
         yaml.append("      - ").append(paths.serverCacheDirectory())
                 .append("/downloads/").append(definition.serverFiles().fileId())
-                .append("/server-files.zip:/packs/server-files.zip:ro")
+                .append("/server-files.zip:").append(SERVER_FILES_CONTAINER_PATH).append(":ro")
                 .append(addSelinuxMountLabel ? ",Z" : "").append("\n");
         if (includeTunnelAgent) {
             appendTunnelAgent(yaml, paths);

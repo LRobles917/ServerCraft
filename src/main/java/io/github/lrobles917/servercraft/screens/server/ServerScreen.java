@@ -1,5 +1,6 @@
 package io.github.lrobles917.servercraft.screens.server;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -34,6 +35,8 @@ import io.github.lrobles917.servercraft.server.PlayerListSyncService;
 import io.github.lrobles917.servercraft.server.PreflightIssue;
 import io.github.lrobles917.servercraft.server.PreflightReport;
 import io.github.lrobles917.servercraft.server.PreflightService;
+import io.github.lrobles917.servercraft.server.ServerFilesUnpackOutcome;
+import io.github.lrobles917.servercraft.server.ServerFilesUnpackService;
 import io.github.lrobles917.servercraft.server.ServerLogTailer;
 import io.github.lrobles917.servercraft.server.ServerRuntimeState;
 import io.github.lrobles917.servercraft.server.ServerStatusDetail;
@@ -88,6 +91,7 @@ public final class ServerScreen extends Screen {
     private static final String CHECK_FOUND_STYLE = "check-found";
     private static final String CHECK_PROBLEM_STYLE = "check-problem";
     private static final String FIELD_NOTE_STYLE = "field-note";
+    private static final String GETTING_READY_TEXT = "getting ready";
 
     private final AppPathsService appPaths;
     private final BackgroundTaskRunner backgroundTaskRunner;
@@ -130,6 +134,7 @@ public final class ServerScreen extends Screen {
     private ServerRuntimeState lastSeenState = ServerRuntimeState.STOPPED;
     private boolean whitelistAppliedForThisRun;
     private boolean isTunnelConfigured;
+    private boolean isStartInProgress;
 
     /**
      * @param appPaths            the per-OS paths the generated server lives in
@@ -442,13 +447,14 @@ public final class ServerScreen extends Screen {
         statusLabel.setText(switch (status.state()) {
             case RUNNING -> "running";
             case STARTING -> "starting up";
-            case STOPPED -> status.isConfigured() ? "stopped" : "not set up yet";
+            case STOPPED -> isStartInProgress ? GETTING_READY_TEXT
+                    : status.isConfigured() ? "stopped" : "not set up yet";
             case UNAVAILABLE -> ENGINE_NOT_RUNNING_STATUS;
         });
         setStatusTone(switch (status.state()) {
             case RUNNING -> STATUS_RUNNING_STYLE;
             case STARTING -> STATUS_STARTING_STYLE;
-            case STOPPED -> STATUS_STOPPED_STYLE;
+            case STOPPED -> isStartInProgress ? STATUS_STARTING_STYLE : STATUS_STOPPED_STYLE;
             case UNAVAILABLE -> STATUS_PROBLEM_STYLE;
         });
         playersLabel.setText(status.playersLine().isBlank() ? "-" : status.playersLine());
@@ -470,11 +476,11 @@ public final class ServerScreen extends Screen {
             // The suggestion follows free RAM, so keep it current while stopped.
             memoryControl.refresh();
         }
-        startButton.setDisable(serverIsActive || composeCommand.isEmpty());
+        startButton.setDisable(isStartInProgress || serverIsActive || composeCommand.isEmpty());
         stopButton.setDisable(!status.isConfigured()
                 || status.state() == ServerRuntimeState.STOPPED
                 || status.state() == ServerRuntimeState.UNAVAILABLE);
-        restartButton.setDisable(serverIsActive || composeCommand.isEmpty()
+        restartButton.setDisable(isStartInProgress || serverIsActive || composeCommand.isEmpty()
                 || status.state() == ServerRuntimeState.UNAVAILABLE);
     }
 
@@ -494,7 +500,24 @@ public final class ServerScreen extends Screen {
         }
     }
 
+    /**
+     * Getting ready can take minutes (download, unpack) while the server still counts as
+     * stopped. A second Start in that time would write the same files at once.
+     */
+    private void setStartInProgress(final boolean isInProgress) {
+        isStartInProgress = isInProgress;
+        if (isInProgress) {
+            startButton.setDisable(true);
+            restartButton.setDisable(true);
+            statusLabel.setText(GETTING_READY_TEXT);
+            setStatusTone(STATUS_STARTING_STYLE);
+        } else {
+            refreshStatus();
+        }
+    }
+
     private void startServer(final ActionEvent ignoredEvent) {
+        setStartInProgress(true);
         final Optional<Integer> pendingMemoryChoice = memoryControl.takePendingChoice();
         final ServerMemoryService memoryChoiceService = new ServerMemoryService(
                 appPaths.getConfigDirectory().resolve("server.json"), memoryService,
@@ -516,15 +539,18 @@ public final class ServerScreen extends Screen {
                     .map(preflightReport -> new StartCheck(settings, preflightReport));
         }, startCheckResult -> {
             if (startCheckResult.isFailure()) {
+                setStartInProgress(false);
                 errorReporter.reportError(startCheckResult.getError());
                 return;
             }
             final PreflightReport preflightReport = startCheckResult.getValue().preflightReport();
             if (!preflightReport.isStartable()) {
+                setStartInProgress(false);
                 errorReporter.reportError(preflightBlockedError(preflightReport));
                 return;
             }
             if (!preflightReport.getWarnings().isEmpty() && !confirmWarnings(preflightReport)) {
+                setStartInProgress(false);
                 return;
             }
             proceedToStart(startCheckResult.getValue().settings());
@@ -572,11 +598,17 @@ public final class ServerScreen extends Screen {
             if (packResult.isFailure()) {
                 return OperationResult.failure(packResult.getError());
             }
-            final OperationResult<?> zipResult = new CurseForgeFileService(keyResult.getValue())
+            final OperationResult<Path> zipResult = new CurseForgeFileService(keyResult.getValue())
                     .ensureServerFilesZip(
                             packResult.getValue().definition(), hostPaths.serverCacheDirectory());
             if (zipResult.isFailure()) {
                 return OperationResult.failure(zipResult.getError());
+            }
+            final OperationResult<ServerFilesUnpackOutcome> unpackResult = new ServerFilesUnpackService(hostPaths)
+                    .unpackServerFiles(zipResult.getValue(),
+                            progressLine -> appendToLog("[ServerCraft] " + progressLine));
+            if (unpackResult.isFailure()) {
+                return OperationResult.failure(unpackResult.getError());
             }
             final OperationResult<MemoryAllocation> memoryResult = new StartPreparationService(
                     hostPaths, new ComposeWriterService(isLinux()), memoryService,
@@ -585,6 +617,7 @@ public final class ServerScreen extends Screen {
             if (memoryResult.isFailure()) {
                 return OperationResult.failure(memoryResult.getError());
             }
+            // After the unpack: the pack has its own voice chat config, which would replace the address.
             // A voice address that can't be set is a warning, never a reason not to start.
             final OperationResult<String> voiceResult = new VoiceChatAddressService(
                     hostPaths, HostNameResolver.createSystemResolver(), commandRunner, runtimeBinary)
@@ -611,7 +644,7 @@ public final class ServerScreen extends Screen {
                 settings.tunnelAddresses().gameAddress().ifPresent(gameAddress -> appendToLog(
                         "[ServerCraft] Friends join at " + gameAddress + "."));
             }
-            refreshStatus();
+            setStartInProgress(false);
             startLogTailer();
         });
     }

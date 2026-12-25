@@ -90,6 +90,7 @@ memory=12GB
 ```
 
 The first start downloads about 300 MB plus the server itself, so give it several minutes.
+The log shows how far unpacking the server files is.
 Press **Stop** before you shut the computer down, so the world is saved.
 
 To have the server come back by itself, tick **Start when I log in** (on Linux, **Start

@@ -146,7 +146,8 @@ class ComposeWriterServiceTest {
                       TYPE: FORGE
                       VERSION: "1.18.2"
                       FORGE_VERSION: "40.3.11"
-                      # The pack team's official server-files zip, unpacked into /data on first start.
+                      # The pack team's official server-files zip. ServerCraft unpacks it into /data
+                      # before the start; the image does it when ServerCraft can't write there.
                       GENERIC_PACK: /packs/server-files.zip
                       # Mods on top of the pack, by numeric project:file ID (slugs need search,
                       # which this API key cannot use).

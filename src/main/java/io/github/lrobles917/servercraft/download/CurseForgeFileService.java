@@ -277,7 +277,12 @@ public final class CurseForgeFileService implements Service {
                 "Check the internet connection, then try again.");
     }
 
-    private static String computeSha1(final Path file)
+    /**
+     * @param file the file to hash
+     * @return its SHA-1 in lowercase hex
+     * @throws IOException if the file can't be read
+     */
+    public static String computeSha1(final Path file)
             throws IOException {
         final MessageDigest sha1Digest;
         try {
