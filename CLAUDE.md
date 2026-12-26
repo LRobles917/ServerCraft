@@ -4,21 +4,24 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this project is
 
-**ServerCraft**: a launcher that runs a dedicated, modded Minecraft server for
-**Vault Hunters Third Edition Remastered** in a container, so friends can join over the
-internet. The server is built from the pack's official server files, resolved by numeric
-CurseForge IDs; the owner's CurseForge instance is an optional extra, read to pick up
-mods added on top of the pack. The launcher generates the container setup and handles
+**ServerCraft**: a launcher that runs dedicated, modded Minecraft servers in a container, so
+friends can join over the internet. It hosts any CurseForge instance on the PC (Forge,
+NeoForge, Fabric or Quilt), keeps several servers and swaps between them; one runs at a time.
+**Vault Hunters Third Edition Remastered** is built in and needs no instance. A server is made
+from the pack author's server files, resolved by numeric CurseForge IDs, or from files
+ServerCraft builds from the instance when there are none. The launcher generates the container setup and handles
 the server's lifecycle (init, up, down, status, logs, console, backup, restore, update).
-It runs on Linux, Windows and macOS: a friend hosts the same pack just by running the
+It runs on Linux, Windows and macOS: a friend hosts the built-in pack just by running the
 app.
 
-**Status (2026-12-22): #1 (spike), #2 (launcher scaffold), #3 (pack profile +
+**Status (2026-12-26): #1 (spike), #2 (launcher scaffold), #3 (pack profile +
 instance reading), #4 (settings + Compose generation), #5 (the window: setup and
 server screens), #10 (the RAM control), #8 (friends over the internet: playit.gg
 tunnel, joining guide, start at boot), #19 (installers), #21 (CurseForge download
-redirect) and #23 (sorting added mods) done.** The work items are
-GitHub issues #1–#11, #19, #21 and #23 in `LRobles917/ServerCraft` (private). The repo root is the Gradle
+redirect), #23 (sorting added mods), #25 (unpacking before the start) and the move to any pack
+(#37–#44: several servers, any loader, any instance, swapping, building server files, guides)
+done.** Joining a server for another pack than Vault Hunters with a real client is untested. The
+work items are GitHub issues in `LRobles917/ServerCraft` (public). The repo root is the Gradle
 project: `./servercraft.sh` opens the window, or runs `--headless
 <up|down|status|logs|backup|profiles>` (backup arrives with #6); core types live in
 `io.github.lrobles917.servercraft.core`,
@@ -26,11 +29,12 @@ per-OS paths in `paths`, the headless entry point in `headless`, each screen in
 `screens/<name>` with its own `Service` (`setup`, `server`, `servers`), the pack model and the built-in
 pack in `pack`, the CurseForge instance reader in `instance`, a minimal JSON parser in `json`, the
 settings model and the RAM rules in `settings`, the saved servers in `profile`, the Compose/env writers in `compose`, the
-server-files downloader in `download`, container-runtime detection in `runtime`, the
+server-files downloader in `download`, building server files from an instance in `serverfiles`, container-runtime detection in `runtime`, the
 container commands, preflight, whitelist sync and the voice chat address in `server`,
 start on its own per OS in `boot`, the theme preference in `theme`, and the window
 plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
-`docs/joining.md`, the host's is `docs/hosting.md`. Next up: #6 (backups), #7 (pack updates), #11 (Windows and macOS).
+`docs/joining.md`, the host's is `docs/hosting.md`. Next up: #6 (backups), #7 (pack updates), #11 (Windows and macOS), later #45 (Modrinth and other
+platforms).
 
 ## Decisions so far
 
@@ -158,6 +162,9 @@ plumbing (screen navigator, theme switcher) in `ui`. The friends' guide is
   - `StartFailureService` reads the log when such a server ends before it ran, and names the
     mod to leave out or the left-out library to put back. A missing library ends with exit
     code 0, so the sign is `mc-server-runner Done`, not the failure line.
+- **Guides (decided in #44):** the README and both guides are written for any pack. What only
+  Vault Hunters needs (Carry On, Armor Auto Swap, `scripts`, its voice keys) stays in its own
+  section of `docs/joining.md`.
 - **Java version (#40):** `JavaVersionService` asks Mojang's version list once, when a pack is
   chosen; the answer picks the image tag (`java8` to `java25`) and is kept in the definition.
 - **World type names (#40):** Minecraft 1.19 renamed `default` to `minecraft:normal` and

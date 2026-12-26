@@ -1,14 +1,20 @@
 # Hosting the server
 
-For the person who runs the server: how to install ServerCraft, start the Vault Hunters
-Third Edition Remastered server, and update or remove it. You don't need Java or a copy
-of the pack. Your friends follow the other guide, `JOINING.md`.
+For the person who runs the server: how to install ServerCraft, start a server for your pack,
+keep several servers, and update or remove the app. You don't need Java. Your friends follow
+the other guide, `JOINING.md`.
+
+Version 1.0.3 and older only host one Vault Hunters server, so the parts about other packs and
+several servers need a newer version.
 
 ## What you need
 
 - A 64-bit PC with Windows 10 or 11, or Linux. There is a Mac version (Apple Silicon
   only), but nobody has tried it on a real Mac yet.
-- 16 GB of RAM or more, and about 10 GB of free disk space.
+- 16 GB of RAM or more, and about 10 GB of free disk space. Big packs
+  [need more](#how-much-ram-and-disk-space).
+- The pack, installed in the CurseForge app on this PC. Vault Hunters Third Edition
+  Remastered is the exception: it is built in, so you don't need a copy.
 - The installer for your computer:
 
 | Your computer | File |
@@ -64,9 +70,10 @@ Open ServerCraft and fill in:
 
 1. **API key:** choose **Get a key on the CurseForge console**, sign in, and copy your own
    key. It stays on your computer.
-2. **Pack:** Vault Hunters is built in. The list also has the packs you installed with
-   CurseForge on this PC, and **Other folder…** finds one kept anywhere else. If you added
-   mods to a pack, saving shows the ones it doesn't know, with a suggestion for each.
+2. **Pack:** choose what the server runs. The list has the packs you installed with
+   CurseForge on this PC, and Vault Hunters, which is built in. **Other folder…** finds a pack
+   kept anywhere else. If you added mods to a pack, saving shows the ones it doesn't know,
+   with a suggestion for each.
 3. **Whitelist:** the exact Minecraft names of everyone who may join, you included.
 4. **Operators:** who may run commands in the game.
 5. **Play over the internet:** needed when friends aren't on your network. The steps are at
@@ -102,9 +109,10 @@ send them the file. Don't send a profile code; it leaves files out.
 
 ## 4. Start the server
 
-Check the RAM amount, then press **Start**. **On Windows with 16 GB of RAM, choose 6 GB or
-less**, because Docker Desktop only gets half of your PC's memory by default. ServerCraft
-suggests an amount that fits and warns about one that doesn't, once Docker is running.
+Check the RAM amount, then press **Start**. **On Windows with 16 GB of RAM, choose 6 GB for
+Vault Hunters and 5 GB for other packs, or less**, because Docker Desktop only gets half of
+your PC's memory by default. ServerCraft suggests an amount that fits and warns about one that
+doesn't, once Docker is running.
 
 To give Docker more on a PC with more than 16 GB, create the file `%UserProfile%\.wslconfig`
 with the lines below, quit Docker Desktop, run `wsl --shutdown`, then open Docker again.
@@ -115,8 +123,9 @@ with the lines below, quit Docker Desktop, run `wsl --shutdown`, then open Docke
 memory=12GB
 ```
 
-The first start downloads about 300 MB plus the server itself, so give it several minutes.
-The log shows how far unpacking the server files is.
+The first start downloads the pack's server files (300 MB for Vault Hunters, almost 2 GB for a
+very big pack) and the server itself, so give it several minutes. The log shows how far
+unpacking the files is. When the log shows a line with `Done`, the server is ready.
 Press **Stop** before you shut the computer down, so the world is saved.
 
 **Copy for friends** copies a message with the pack, its version, the mods to add and the
@@ -142,6 +151,47 @@ runs at a time, and all of them use the same address, so your friends never chan
 
 **Settings…** has two parts: **This server** for its name, pack and players, and **This PC**
 for what all servers share.
+
+### How much RAM and disk space
+
+**RAM:** only the running server uses any, so what counts is your biggest pack, not how many
+servers you keep. ServerCraft suggests an amount from what is free, and follows the pack author's
+recommendation when there is one. The server uses 2 to 3 GB on top of the amount you choose, and
+your own game needs its share too if you play on the same PC.
+
+**Disk:** every server keeps its own copy of the pack. Measured with new worlds:
+
+| Server | Server files | The server's folder |
+| --- | --- | --- |
+| Vault Hunters 4.0.3 | 0.3 GB | 0.6 GB |
+| A NeoForge profile with 143 mods on the server | 0.6 GB | 0.7 GB |
+| Ambient Odyssey 1.8.1, with 443 mods | 1.9 GB | expect 2 GB or more (not measured) |
+
+Add about 1 GB for each Java version your packs need; servers with the same one share it. Worlds
+grow as you explore, so leave room for that. **Switch server → All servers…** shows how much each
+server takes now.
+
+## Where your worlds are, and how to copy one
+
+ServerCraft makes no backups yet. The quickest safety copy is inside the app: stop the server, then
+**Switch server → All servers… → More → Duplicate…**, and include the world.
+
+For a copy on another disk, stop the server first and copy its `world` folder:
+
+| System | First server | Every other server |
+| --- | --- | --- |
+| Windows | `%APPDATA%\ServerCraft\data\world` | `%APPDATA%\ServerCraft\servers\<name>\data\world` |
+| Linux | `~/.local/share/servercraft/data/world` | `~/.local/share/servercraft/servers/<name>/data/world` |
+| Mac | `~/Library/Application Support/ServerCraft/data/world` | `~/Library/Application Support/ServerCraft/servers/<name>/data/world` |
+
+`<name>` is the name the server had when you added it, in small letters with dashes. It stays the
+same when you rename the server.
+
+On Linux with Podman the files belong to the container, so a normal copy may be refused. This works:
+
+```
+podman unshare cp -r ~/.local/share/servercraft/data/world ~/world-copy
+```
 
 ## Update or remove ServerCraft
 
