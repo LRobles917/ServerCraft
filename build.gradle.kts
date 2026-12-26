@@ -132,7 +132,7 @@ abstract class PackageInstallerTask : DefaultTask() {
         "--name", "ServerCraft",
         "--app-version", appVersion.get(),
         "--vendor", "ServerCraft",
-        "--description", "Run a Vault Hunters server for your friends",
+        "--description", "Run a modded Minecraft server for your friends",
         "--module-path", modulePath.asPath,
         "--module", mainModuleAndClass.get(),
         "--dest", outputDirectory.path,

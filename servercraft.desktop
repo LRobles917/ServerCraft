@@ -3,7 +3,7 @@
 [Desktop Entry]
 Type=Application
 Name=ServerCraft
-Comment=Run the Vault Hunters Third Edition Remastered server in a container
+Comment=Run a modded Minecraft server for your friends
 Exec=@SCRIPT@
 Path=@DIRECTORY@
 Terminal=false

@@ -2,9 +2,9 @@
 
 # ServerCraft
 
-A desktop app that runs a
-[Vault Hunters Third Edition Remastered](https://www.curseforge.com/minecraft/modpacks/vault-hunters-third-edition-remastered)
-Minecraft server on your own PC, so your friends can join over the internet.
+A desktop app that runs a modded Minecraft server on your own PC, so your friends can join
+over the internet. It hosts packs from CurseForge. One is built in, ready to start:
+[Vault Hunters Third Edition Remastered](https://www.curseforge.com/minecraft/modpacks/vault-hunters-third-edition-remastered).
 
 > I made this project in about a day using agentic AI (mostly Opus 5.6). It's a cheap tool so that my friends and I could play together over the internet. There are bound to be bugs: please report them on the [Issues page](https://github.com/LRobles917/ServerCraft/issues). It uses Docker (or Podman on Linux), playit.gg and CurseForge, alongside Minecraft itself.
 
@@ -22,19 +22,24 @@ Latest version: **1.0.3**
 Checksums are in [SHA256SUMS](https://github.com/LRobles917/ServerCraft/releases/download/v1.0.3/SHA256SUMS),
 and every version is on the [releases page](https://github.com/LRobles917/ServerCraft/releases).
 
+**Version 1.0.3 and older only host one Vault Hunters server.** Other packs and several
+servers need a newer version. Until one is listed above, [run it from source](#run-it-from-source).
+
 The installers aren't signed, so Windows and macOS warn you the first time you open one.
 The [hosting guide](docs/hosting.md#2-install-servercraft) shows how to get past that.
 
 ## What you need to host
 
-- 16 GB of RAM or more, and about 10 GB of free disk space.
+- 16 GB of RAM or more, and about 10 GB of free disk space. Big packs and several servers
+  [need more](docs/hosting.md#how-much-ram-and-disk-space).
 - [Docker Desktop](https://docs.docker.com/desktop/) on Windows or Mac. On Linux, Podman
   with podman-compose, or Docker Engine.
 - Your own free CurseForge API key. Setup links to the page where you get one.
 - A free [playit.gg](https://playit.gg) account, if your friends aren't on your network.
   You don't need to open any ports on your router.
 
-You don't need to install Java or the modpack to host. Starting the server accepts the
+You don't need to install Java to host. Vault Hunters needs nothing else; for any other pack,
+install it in the CurseForge app on the same PC first. Starting the server accepts the
 [Minecraft EULA](https://aka.ms/MinecraftEULA) on your behalf, so read it first.
 
 ## Guides
@@ -43,11 +48,22 @@ You don't need to install Java or the modpack to host. Starting the server accep
 - **[Joining the server](docs/joining.md):** what your friends install, and fixes for
   common connection errors.
 
+## What it can host
+
+| | Supported |
+| --- | --- |
+| Vault Hunters Third Edition Remastered 4.0.3 | Built in, and played on with a real game. |
+| Any other CurseForge pack you have installed | Yes, from the author's server files. |
+| A profile you put together yourself, or a pack without server files | Yes. ServerCraft builds the server files from your copy. |
+| Mod loaders | Forge, NeoForge, Fabric and Quilt. |
+| Packs from Modrinth and other places | Not yet ([#45](https://github.com/LRobles917/ServerCraft/issues/45)). |
+
+Servers for other packs start and answer, but nobody has joined one with a real game yet.
+Please [report](https://github.com/LRobles917/ServerCraft/issues) how it goes.
+
 ## What it does
 
-- Downloads the pack's official server files and runs them in a container.
-- Runs Vault Hunters out of the box, or any other pack or profile you have in CurseForge. If
-  the author publishes no server files, ServerCraft builds them from your copy.
+- Downloads or builds the pack's server files and runs them in a container.
 - Starts and stops the server, with a live log and a console.
 - Keeps several servers, each with its own world and pack, and swaps between them at the
   same address.
@@ -60,13 +76,12 @@ You don't need to install Java or the modpack to host. Starting the server accep
 ## Known gaps
 
 - **No backups yet** ([#6](https://github.com/LRobles917/ServerCraft/issues/6)). Copy your
-  world yourself; the hosting guide says
-  [where it is](docs/hosting.md#update-or-remove-servercraft).
+  world yourself; the hosting guide shows
+  [how](docs/hosting.md#where-your-worlds-are-and-how-to-copy-one).
 - **It can't move the server to a newer pack version yet**
   ([#7](https://github.com/LRobles917/ServerCraft/issues/7)). A server stays on the version you set it up with.
-- **The first start can look frozen on Windows** for many minutes while the pack unpacks
-  ([#25](https://github.com/LRobles917/ServerCraft/issues/25)). Leave it running, because
-  stopping it starts the unpacking over.
+- **In 1.0.3, the first start can look frozen on Windows** for many minutes while the pack
+  unpacks. Leave it running, because stopping it starts the unpacking over.
 
 ## Run it from source
 
