@@ -28,6 +28,13 @@ public enum ModSide {
     }
 
     /**
+     * @return true when the server needs a mod on this side
+     */
+    public boolean isOnServer() {
+        return this == BOTH || this == SERVER;
+    }
+
+    /**
      * @param name the word used in mod-sides.json: "both", "client", "server" or "shaderpack"
      * @return the side, or empty if the word names no side
      */

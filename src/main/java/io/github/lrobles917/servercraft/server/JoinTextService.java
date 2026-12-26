@@ -39,14 +39,20 @@ public final class JoinTextService implements Service {
      */
     public OperationResult<String> createJoinText(final ServerProfile server) {
         final PackDefinition pack = server.getPackDefinition();
-        final List<ModReference> serverMods = server.pack().map(ResolvedPack::serverMods).orElse(pack.bothSidesMods());
+        // Server files built here hold the whole pack, which players get by installing the pack.
+        final List<ModReference> serverMods = server.pack()
+                .filter(resolvedPack -> !pack.serverFiles().isBuiltHere())
+                .map(ResolvedPack::serverMods)
+                .orElse(pack.bothSidesMods());
         return modClassificationService.classifyAll(serverMods).map(classification -> {
             final Set<Integer> serverOnlyIds = classification.getModsForSide(ModSide.SERVER).stream()
                     .map(ModReference::projectId)
                     .collect(Collectors.toSet());
             final StringBuilder text = new StringBuilder("Join \"" + server.name() + "\" in Minecraft\n\n")
-                    .append("Pack: ").append(pack.getDisplayName()).append(" (exactly this version)\n")
-                    .append(PROJECT_PAGE_URL).append(pack.packProjectId()).append('\n')
+                    .append("Pack: ").append(pack.getDisplayName())
+                    .append(pack.isOwnProfile() ? ", which I put together. I'll send you its file."
+                            + " In the CurseForge app choose Create Custom Profile, then import, and pick that file.\n"
+                            : " (exactly this version)\n" + PROJECT_PAGE_URL + pack.packProjectId() + "\n")
                     .append("Minecraft ").append(pack.minecraftVersion()).append(", ")
                     .append(pack.modLoader().getDisplayName()).append(' ').append(pack.modLoaderVersion()).append('\n');
             final List<ModReference> playerMods = serverMods.stream()

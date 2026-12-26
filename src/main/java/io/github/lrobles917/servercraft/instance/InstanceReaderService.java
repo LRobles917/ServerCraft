@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -13,6 +12,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
@@ -54,6 +54,9 @@ public final class InstanceReaderService implements Service {
 
     /** The number CurseForge has for its Mods category. */
     private static final int MODS_CATEGORY_CLASS = 6;
+
+    /** The number CurseForge has for SHA-1 in a file's list of hashes. */
+    private static final int SHA1_HASH_TYPE = 1;
 
     /** Simple Voice Chat's CurseForge project ID. It needs its own UDP port. */
     private static final int SIMPLE_VOICE_CHAT_PROJECT_ID = 416089;
@@ -131,10 +134,14 @@ public final class InstanceReaderService implements Service {
                     .orElseThrow(() -> missing("forgeVersion"));
 
             final List<JsonObject> installedMods = readInstalledMods(instanceRoot);
-            final List<ModReference> addedMods = readAddedMods(installedMods, readPackProjectIds(manifestRoot));
-            addedMods.sort(Comparator.comparingInt(ModReference::projectId));
+            final Set<Integer> packProjectIds = readPackProjectIds(manifestRoot);
+            final List<InstalledMod> modFiles = installedMods.stream()
+                    .flatMap(mod -> readInstalledMod(mod).stream())
+                    .sorted(Comparator.comparingInt(mod -> mod.reference().projectId()))
+                    .toList();
 
             return OperationResult.success(new InstanceInfo(
+                    instanceDirectory,
                     optionalInt(instanceRoot, "projectID").orElse(0),
                     optionalInt(instanceRoot, "fileID").orElse(0),
                     readServerFilesFileId(instanceRoot),
@@ -151,7 +158,11 @@ public final class InstanceReaderService implements Service {
                             .orElse(OptionalInt.empty()),
                     installedMods.stream().anyMatch(mod -> optionalInt(mod, "addonID")
                             .equals(Optional.of(SIMPLE_VOICE_CHAT_PROJECT_ID))),
-                    addedMods));
+                    modFiles.stream()
+                            .map(InstalledMod::reference)
+                            .filter(mod -> !packProjectIds.contains(mod.projectId()))
+                            .toList(),
+                    modFiles));
         } catch (final MissingValueException missingValue) {
             return OperationResult.failure(new UserFacingError(
                     "Instance data incomplete",
@@ -215,21 +226,41 @@ public final class InstanceReaderService implements Service {
         return projectIds;
     }
 
-    private static List<ModReference> readAddedMods(
-            final List<JsonObject> installedMods, final Set<Integer> packProjectIds) {
-        final List<ModReference> addedMods = new ArrayList<>();
-        for (final JsonObject installedMod : installedMods) {
-            final Optional<Integer> projectId = optionalInt(installedMod, "addonID");
-            final Optional<Integer> fileId = optionalObject(installedMod, "installedFile")
-                    .flatMap(installedFile -> optionalInt(installedFile, "id"));
-            if (projectId.isEmpty() || fileId.isEmpty() || packProjectIds.contains(projectId.get())) {
-                continue;
-            }
-            final String displayName = optionalString(installedMod, "name")
-                    .orElse("project " + projectId.get());
-            addedMods.add(new ModReference(projectId.get(), fileId.get(), displayName));
+    /** Empty for an addon without the IDs that would let a server name it. */
+    private static Optional<InstalledMod> readInstalledMod(final JsonObject installedMod) {
+        final Optional<Integer> projectId = optionalInt(installedMod, "addonID");
+        final Optional<JsonObject> installedFile = optionalObject(installedMod, "installedFile");
+        final Optional<Integer> fileId = installedFile.flatMap(file -> optionalInt(file, "id"));
+        if (projectId.isEmpty() || fileId.isEmpty()) {
+            return Optional.empty();
         }
-        return addedMods;
+        final String webAddress = optionalString(installedMod, "webSiteURL").orElse("").replaceAll("/+$", "");
+        return Optional.of(new InstalledMod(
+                new ModReference(projectId.get(), fileId.get(),
+                        optionalString(installedMod, "name").orElse("project " + projectId.get())),
+                optionalString(installedMod, "fileNameOnDisk")
+                        .filter(name -> !name.isBlank())
+                        .or(() -> installedFile.flatMap(file -> optionalString(file, "fileName")))
+                        .orElse(""),
+                installedFile.flatMap(InstanceReaderService::readSha1),
+                webAddress.substring(webAddress.lastIndexOf('/') + 1),
+                installedFile.flatMap(file -> optionalArray(file, "gameVersion"))
+                        .map(tags -> tags.values().stream()
+                                .filter(JsonString.class::isInstance)
+                                .map(tag -> ((JsonString) tag).value())
+                                .collect(Collectors.toSet()))
+                        .orElse(Set.of())));
+    }
+
+    private static Optional<String> readSha1(final JsonObject installedFile) {
+        return optionalArray(installedFile, "hashes").stream()
+                .flatMap(hashes -> hashes.values().stream())
+                .filter(JsonObject.class::isInstance)
+                .map(JsonObject.class::cast)
+                .filter(hash -> optionalInt(hash, "type").or(() -> optionalInt(hash, "algo"))
+                        .equals(Optional.of(SHA1_HASH_TYPE)))
+                .flatMap(hash -> optionalString(hash, "value").stream())
+                .findFirst();
     }
 
     private static Optional<String> readLoaderId(final JsonObject manifestMinecraft) {

@@ -12,6 +12,7 @@ import java.util.Optional;
  * @param isRunning  true when it runs now
  * @param packLine   its pack, Minecraft version and loader; blank when it can't be read
  * @param memoryLine its RAM; blank when it can't be read
+ * @param hasBuiltFiles true when ServerCraft built its server files, so they can be rebuilt
  * @param problem    why it can't be read, or empty
  */
 public record ServerSummary(
@@ -21,6 +22,7 @@ public record ServerSummary(
         boolean isRunning,
         String packLine,
         String memoryLine,
+        boolean hasBuiltFiles,
         Optional<String> problem) {
 
     public ServerSummary {

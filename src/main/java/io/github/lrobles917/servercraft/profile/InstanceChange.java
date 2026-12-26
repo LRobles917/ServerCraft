@@ -19,7 +19,10 @@ import io.github.lrobles917.servercraft.pack.ResolvedPack;
  * @param addedMods    mods the server would get
  * @param updatedMods  mods the server has in another version
  * @param removedMods  mods the server would lose
- * @param changedPack  what the server would run after applying it; empty with another pack
+ * @param changedPack  what the server would run after applying it; empty with another pack,
+ *                     and when the server files are built here
+ * @param needsRebuild true when the server files are built here, so the change takes a
+ *                     rebuild (#43)
  */
 public record InstanceChange(
         Optional<String> otherPack,
@@ -27,7 +30,8 @@ public record InstanceChange(
         List<ModReference> addedMods,
         List<ModReference> updatedMods,
         List<ModReference> removedMods,
-        Optional<ResolvedPack> changedPack) {
+        Optional<ResolvedPack> changedPack,
+        boolean needsRebuild) {
 
     /** The most mods named one by one, so the message stays short. */
     private static final int MOST_NAMED_MODS = 3;

@@ -1,6 +1,5 @@
 package io.github.lrobles917.servercraft.screens.servers;
 
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -10,6 +9,7 @@ import io.github.lrobles917.servercraft.core.BackgroundTaskRunner;
 import io.github.lrobles917.servercraft.core.ErrorReporter;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Screen;
+import io.github.lrobles917.servercraft.pack.ModClassificationService;
 import io.github.lrobles917.servercraft.pack.PackResolutionService;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
 import io.github.lrobles917.servercraft.profile.ProfilePackService;
@@ -17,9 +17,13 @@ import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.runtime.CommandRunner;
 import io.github.lrobles917.servercraft.runtime.ContainerRuntimeService;
 import io.github.lrobles917.servercraft.runtime.ProcessCommandRunner;
-import io.github.lrobles917.servercraft.runtime.RuntimeDetection;
 import io.github.lrobles917.servercraft.server.ContainerCommandService;
+import io.github.lrobles917.servercraft.server.ServerDuplicationService;
 import io.github.lrobles917.servercraft.server.WorldFolderService;
+import io.github.lrobles917.servercraft.serverfiles.PackBuildService;
+import io.github.lrobles917.servercraft.serverfiles.ServerFilesBuildService;
+import io.github.lrobles917.servercraft.serverfiles.ServerRebuildService;
+import io.github.lrobles917.servercraft.ui.ServerRebuildFlow;
 import io.github.lrobles917.servercraft.ui.ThemeSwitcher;
 import javafx.geometry.Pos;
 import javafx.scene.Parent;
@@ -55,6 +59,7 @@ public final class ServersScreen extends Screen {
     private final ThemeSwitcher themeSwitcher;
     private final ServersNavigation navigation;
     private final ServersService serversService;
+    private final ServerRebuildFlow rebuildFlow;
 
     private final VBox cardColumn = new VBox(12);
     private final Label busyLabel = new Label();
@@ -100,14 +105,28 @@ public final class ServersScreen extends Screen {
         final CommandRunner commandRunner = new ProcessCommandRunner();
         final ContainerRuntimeService runtimeService = new ContainerRuntimeService(commandRunner);
         final ProfileStoreService profileStore = new ProfileStoreService(appPaths);
+        final Supplier<OperationResult<Boolean>> runningCheck = () -> runtimeService.detectRuntime()
+                .flatMap(detection -> new ContainerCommandService(
+                        commandRunner, detection.composeCommand(), appPaths.getDataDirectory().resolve("compose.yaml"))
+                        .isContainerRunning());
+        final WorldFolderService worldFolderService = WorldFolderService.createFor(commandRunner, runtimeService);
+        final ModClassificationService modClassificationService =
+                ModClassificationService.createForConfigDirectory(appPaths.getConfigDirectory());
         this.serversService = new ServersService(
                 profileStore,
-                new ProfilePackService(profileStore,
-                        PackResolutionService.createForConfigDirectory(appPaths.getConfigDirectory())),
-                new WorldFolderService(commandRunner, () -> isLinux() && isPodman(runtimeService)),
-                () -> runtimeService.detectRuntime().flatMap(detection -> new ContainerCommandService(
-                        commandRunner, detection.composeCommand(), appPaths.getDataDirectory().resolve("compose.yaml"))
-                        .isContainerRunning()));
+                new ServerDuplicationService(
+                        profileStore,
+                        new ProfilePackService(profileStore, new PackResolutionService(modClassificationService)),
+                        worldFolderService,
+                        runningCheck),
+                new PackBuildService(profileStore, modClassificationService,
+                        new ServerFilesBuildService(appPaths.getDataDirectory())),
+                worldFolderService,
+                runningCheck);
+        this.rebuildFlow = new ServerRebuildFlow(
+                ServerRebuildService.createFor(appPaths, worldFolderService, runningCheck),
+                backgroundTaskRunner,
+                errorReporter);
     }
 
     @Override
@@ -135,8 +154,10 @@ public final class ServersScreen extends Screen {
         scrollPane.getStyleClass().add("setup-scroll");
 
         addButton.getStyleClass().add("primary-button");
+        addButton.setMinWidth(Region.USE_PREF_SIZE);
         addButton.setOnAction(ignoredEvent -> navigation.addServer().run());
         busyLabel.getStyleClass().add("field-note");
+        busyLabel.setWrapText(true);
         final HBox footerColumn = new HBox(12, busyLabel, createSpacer(), addButton);
         footerColumn.setAlignment(Pos.CENTER_LEFT);
         footerColumn.setMaxWidth(COLUMN_WIDTH);
@@ -216,6 +237,12 @@ public final class ServersScreen extends Screen {
         deleteItem.setOnAction(ignoredEvent -> askToDelete(server));
         final MenuButton moreButton = new MenuButton(
                 "More", null, settingsItem, renameItem, duplicateItem, new SeparatorMenuItem(), deleteItem);
+        if (server.hasBuiltFiles()) {
+            final MenuItem rebuildItem = new MenuItem("Rebuild from your instance\u2026");
+            rebuildItem.setOnAction(ignoredEvent -> rebuildFlow.startRebuild(
+                    server.id(), getWindow(), this::setBusy, this::showRebuilt));
+            moreButton.getItems().add(3, rebuildItem);
+        }
         moreButton.setAccessibleText("More for " + server.name());
         moreButton.setMinWidth(Region.USE_PREF_SIZE);
         return moreButton;
@@ -276,6 +303,11 @@ public final class ServersScreen extends Screen {
         return deleteDialog.showAndWait().filter(answer -> answer == deleteButtonType).isPresent();
     }
 
+    private void showRebuilt(final String rebuiltText) {
+        refreshServers();
+        busyLabel.setText(rebuiltText);
+    }
+
     /** One change at a time, with the cards locked until it is done. */
     private void runAction(final String busyText, final Supplier<? extends OperationResult<?>> action) {
         setBusy(busyText);
@@ -302,14 +334,5 @@ public final class ServersScreen extends Screen {
         final Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         return spacer;
-    }
-
-    private static boolean isPodman(final ContainerRuntimeService runtimeService) {
-        final OperationResult<RuntimeDetection> detectionResult = runtimeService.detectRuntime();
-        return detectionResult.isSuccess() && "podman".equals(detectionResult.getValue().runtimeName());
-    }
-
-    private static boolean isLinux() {
-        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux");
     }
 }

@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.DatagramSocket;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -138,10 +137,15 @@ public final class PreflightService implements Service {
 
     private void checkServerFilesZip(
             final ServerFiles serverFiles, final HostPaths hostPaths, final List<PreflightIssue> issues) {
-        final Path zipFile = hostPaths.serverCacheDirectory().resolve("downloads")
-                .resolve(String.valueOf(serverFiles.fileId()))
-                .resolve("server-files.zip");
-        if (!Files.isRegularFile(zipFile)) {
+        if (Files.isRegularFile(hostPaths.getServerFilesZip(serverFiles))) {
+            return;
+        }
+        if (serverFiles.isBuiltHere()) {
+            issues.add(new PreflightIssue(
+                    PreflightSeverity.BLOCKING,
+                    "The server files ServerCraft built for this server are missing.",
+                    ServerFiles.REBUILD_HINT));
+        } else {
             issues.add(new PreflightIssue(
                     PreflightSeverity.WARNING,
                     "The pack's server-files zip is not cached yet.",

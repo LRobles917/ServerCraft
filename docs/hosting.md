@@ -65,9 +65,8 @@ Open ServerCraft and fill in:
 1. **API key:** choose **Get a key on the CurseForge console**, sign in, and copy your own
    key. It stays on your computer.
 2. **Pack:** Vault Hunters is built in. The list also has the packs you installed with
-   CurseForge on this PC, and **Other folder…** finds one kept anywhere else. A pack needs
-   server files from its author; ServerCraft says so when there are none. If you added mods
-   to a pack, saving asks about each one it doesn't know.
+   CurseForge on this PC, and **Other folder…** finds one kept anywhere else. If you added
+   mods to a pack, saving shows the ones it doesn't know, with a suggestion for each.
 3. **Whitelist:** the exact Minecraft names of everyone who may join, you included.
 4. **Operators:** who may run commands in the game.
 5. **Play over the internet:** needed when friends aren't on your network. The steps are at
@@ -78,6 +77,28 @@ Then choose **Save and continue**.
 The server keeps the pack version you chose, even when CurseForge updates your own copy. If you
 add or remove mods there later, the server screen says so, and **Update the server** puts them
 in place at the next start.
+
+### Your own mix of mods
+
+A profile you put together yourself, or a pack whose author publishes no server files, works
+too: ServerCraft builds the server files from your copy. Saving then shows every mod with a
+suggestion.
+
+- **On the server:** anything that adds blocks, items, mobs or rules, and the libraries those
+  need. When in doubt, leave it on the server; it rarely hurts.
+- **Only in your game:** shaders, minimaps, sounds and other mods that only change what you see.
+- The mods marked ⚠ come first, because ServerCraft is least sure about them.
+
+If a mod stops the server from starting, ServerCraft names it and offers to leave it out and
+start again. If it left out a library that another mod needs, it offers to put that back.
+
+When you change the profile later, the server screen offers **Rebuild…**, also under
+**Switch server → All servers… → More**. Keep the box ticked that copies the server first:
+new or removed mods can change a world for good.
+
+Your friends need the same profile. In CurseForge, open the profile's **⋮** menu, choose
+**Export Profile**, tick the mods and the `config`, `scripts` and `kubejs` folders it has, and
+send them the file. Don't send a profile code; it leaves files out.
 
 ## 4. Start the server
 

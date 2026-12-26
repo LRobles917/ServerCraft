@@ -1,0 +1,24 @@
+[init] Running as uid=1000 gid=1000 with /data as 'drwxr-xr-x+ 1 1000 1000 0 Dec 25 02:51 /data'
+		YUNG's Better Ocean Monuments 1.21.1-NeoForge-4.1.2 (betteroceanmonuments) 
+[02:51:32.431] [main/ERROR] [loading.ModSorter/LOADING]: Missing or unsupported mandatory dependencies:
+	Mod ID: 'moonlight', Requested by: 'everycomp', Expected range: '[1.21.1-3.8.2,)', Actual version: '[MISSING]' 
+[02:51:32.605] [main/INFO] [LaunchServiceHandler/MODLAUNCHER]: Launching target 'forgeserver' with arguments [] 
+WARN StatusConsoleListener Advanced terminal features are not available in this environment
+
+net.neoforged.neoforge.logging.CrashReportExtender$ModLoadingCrashException: Mod loading has failed
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Mod loading issue for: everycomp --
+Details:
+	Mod file: /data/mods/everycomp-1.21-2.11.62-neoforge.jar
+	Failure message: Mod everycomp requires moonlight 1.21.1-3.8.2 or above
+		Currently, moonlight is not installed
+		
+	Mod version: 1.21-2.11.62
+	Mod issues URL: https://github.com/MehVahdJukaar/WoodGood/issues
+	Exception message: <No associated exception found>
+
+2026-12-25T02:51:36.237Z	INFO	mc-server-runner	Done

@@ -1,26 +1,25 @@
 package io.github.lrobles917.servercraft.screens.servers;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Service;
+import io.github.lrobles917.servercraft.core.SizeText;
 import io.github.lrobles917.servercraft.core.UserFacingError;
 import io.github.lrobles917.servercraft.pack.PackDefinition;
 import io.github.lrobles917.servercraft.profile.ProfileEntry;
-import io.github.lrobles917.servercraft.profile.ProfilePackService;
 import io.github.lrobles917.servercraft.profile.ProfileStoreService;
 import io.github.lrobles917.servercraft.profile.ServerProfile;
+import io.github.lrobles917.servercraft.server.ServerDuplicationService;
 import io.github.lrobles917.servercraft.server.WorldFolderInfo;
 import io.github.lrobles917.servercraft.server.WorldFolderService;
+import io.github.lrobles917.servercraft.serverfiles.PackBuildService;
 
 /**
  * What the servers screen does with the saved servers (#42): list, measure, rename,
@@ -29,23 +28,27 @@ import io.github.lrobles917.servercraft.server.WorldFolderService;
 public final class ServersService implements Service {
 
     private final ProfileStoreService profileStore;
-    private final ProfilePackService profilePackService;
+    private final ServerDuplicationService duplicationService;
+    private final PackBuildService packBuildService;
     private final WorldFolderService worldFolderService;
     private final Supplier<OperationResult<Boolean>> runningCheck;
 
     /**
      * @param profileStore       the saved servers
-     * @param profilePackService gives a server saved before #41 its stored pack
-     * @param worldFolderService measures, copies and deletes their folders
+     * @param duplicationService copies a server
+     * @param packBuildService   cleans up the server files only a deleted server used
+     * @param worldFolderService measures and deletes their folders
      * @param runningCheck       whether a server runs now
      */
     public ServersService(
             final ProfileStoreService profileStore,
-            final ProfilePackService profilePackService,
+            final ServerDuplicationService duplicationService,
+            final PackBuildService packBuildService,
             final WorldFolderService worldFolderService,
             final Supplier<OperationResult<Boolean>> runningCheck) {
         this.profileStore = Objects.requireNonNull(profileStore, "profileStore");
-        this.profilePackService = Objects.requireNonNull(profilePackService, "profilePackService");
+        this.duplicationService = Objects.requireNonNull(duplicationService, "duplicationService");
+        this.packBuildService = Objects.requireNonNull(packBuildService, "packBuildService");
         this.worldFolderService = Objects.requireNonNull(worldFolderService, "worldFolderService");
         this.runningCheck = Objects.requireNonNull(runningCheck, "runningCheck");
     }
@@ -65,7 +68,7 @@ public final class ServersService implements Service {
     private static ServerSummary createSummary(final ProfileEntry entry, final boolean isRunning) {
         if (entry.profileResult().isFailure()) {
             final UserFacingError error = entry.profileResult().getError();
-            return new ServerSummary(entry.id(), entry.id(), entry.isActive(), isRunning, "", "",
+            return new ServerSummary(entry.id(), entry.id(), entry.isActive(), isRunning, "", "", false,
                     Optional.of((error.getErrorMessage() + " " + error.getSuggestedAction()).trim()));
         }
         final ServerProfile server = entry.profileResult().getValue();
@@ -77,6 +80,7 @@ public final class ServersService implements Service {
                 server.settings().memoryGigabytes()
                         .map(gigabytes -> gigabytes + " GB of RAM")
                         .orElse("RAM chosen at each start"),
+                pack.serverFiles().isBuiltHere(),
                 Optional.empty());
     }
 
@@ -90,7 +94,7 @@ public final class ServersService implements Service {
     public OperationResult<String> describeFiles(final String id) {
         return measureServer(id).map(folderInfo -> folderInfo.sizeBytes() == 0
                 ? "no world yet"
-                : formatSize(folderInfo.sizeBytes()) + " on disk" + folderInfo.lastRunAt()
+                : SizeText.format(folderInfo.sizeBytes()) + " on disk" + folderInfo.lastRunAt()
                         .map(lastRunAt -> " \u00b7 last ran " + DateTimeFormatter
                                 .ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
                                 .withZone(ZoneId.systemDefault())
@@ -106,7 +110,7 @@ public final class ServersService implements Service {
     public OperationResult<Optional<String>> readSize(final String id) {
         return measureServer(id).map(folderInfo -> folderInfo.sizeBytes() == 0
                 ? Optional.empty()
-                : Optional.of(formatSize(folderInfo.sizeBytes())));
+                : Optional.of(SizeText.format(folderInfo.sizeBytes())));
     }
 
     private OperationResult<WorldFolderInfo> measureServer(final String id) {
@@ -141,36 +145,7 @@ public final class ServersService implements Service {
      */
     public OperationResult<String> duplicateServer(
             final String id, final String newName, final boolean includesWorld) {
-        return profileStore.loadProfileById(id)
-                .flatMap(profilePackService::ensurePack)
-                .flatMap(source -> profileStore
-                        .prepareProfile(newName, source.settings(), source.pack().orElseThrow())
-                        .flatMap(copy -> (includesWorld ? copyWorld(source, copy) : OperationResult.<Void>success(null))
-                                // Only now is it a server: an interrupted copy never shows up in the list.
-                                .flatMap(ignoredCopy -> profileStore.addProfile(copy))
-                                .map(ignoredSave -> copy.name())));
-    }
-
-    private OperationResult<Void> copyWorld(final ServerProfile source, final ServerProfile copy) {
-        final Path sourceDirectory = profileStore.getHostPaths(source).serverWorldDirectory();
-        if (!Files.isDirectory(sourceDirectory)) {
-            return OperationResult.success(null);
-        }
-        return requireStopped(source.id()).flatMap(ignoredCheck -> worldFolderService.copyFolder(
-                sourceDirectory, profileStore.getHostPaths(copy).serverWorldDirectory()));
-    }
-
-    /** A world that is being written would be copied half old and half new. */
-    private OperationResult<Void> requireStopped(final String id) {
-        return profileStore.readActiveProfileId().flatMap(activeId -> activeId.equals(id)
-                ? runningCheck.get().flatMap(isRunning -> isRunning
-                        ? OperationResult.failure(new UserFacingError(
-                                "The server is running",
-                                "Its world can only be copied while it is stopped.",
-                                "",
-                                "Stop it first, or duplicate it without its world."))
-                        : OperationResult.success(null))
-                : OperationResult.success(null));
+        return duplicationService.duplicateServer(id, newName, includesWorld);
     }
 
     /**
@@ -184,16 +159,10 @@ public final class ServersService implements Service {
         return profileStore.requireInactive(id)
                 .flatMap(ignoredCheck -> profileStore.loadProfileById(id))
                 .flatMap(server -> worldFolderService.deleteFolder(profileStore.getServerFolder(server)))
-                .flatMap(ignoredDelete -> profileStore.deleteProfile(id));
-    }
-
-    /**
-     * @param sizeBytes a number of bytes
-     * @return it in decimal units, like the rest of the app, e.g. "2.3 GB" or "297 MB"
-     */
-    static String formatSize(final long sizeBytes) {
-        return sizeBytes >= 1_000_000_000L
-                ? String.format(Locale.ROOT, "%.1f GB", sizeBytes / 1_000_000_000.0)
-                : Math.max(1, Math.round(sizeBytes / 1_000_000.0)) + " MB";
+                .flatMap(ignoredDelete -> profileStore.deleteProfile(id))
+                .map(ignoredDelete -> {
+                    packBuildService.deleteUnusedZips();
+                    return null;
+                });
     }
 }

@@ -1,0 +1,23 @@
+[init] Running as uid=1000 gid=1000 with /data as 'drwxr-xr-x+ 1 1000 1000 0 Dec 25 02:49 /data'
+[m[32m[02:49:26.016] [main/INFO] [Launcher/MODLAUNCHER]: ModLauncher 11.0.5+main.901c6ea8 starting: java version 21.0.13.1 by Eclipse Adoptium; OS Linux arch amd64 version 7.3.9-300.fc45.x86_64 
+Exception in thread "main" java.lang.NoClassDefFoundError: org/lwjgl/Version
+	at LAYER SERVICE/sodium_service@0.8.13+mc1.21.1/net.caffeinemc.mods.sodium.client.compatibility.checks.PreLaunchChecks.isUsingKnownCompatibleLwjglVersion(PreLaunchChecks.java:136)
+	at LAYER SERVICE/sodium_service@0.8.13+mc1.21.1/net.caffeinemc.mods.sodium.client.compatibility.checks.PreLaunchChecks.checkLwjglRuntimeVersion(PreLaunchChecks.java:30)
+	at LAYER SERVICE/sodium_service@0.8.13+mc1.21.1/net.caffeinemc.mods.sodium.client.compatibility.checks.PreLaunchChecks.checkEnvironment(PreLaunchChecks.java:25)
+	at LAYER SERVICE/sodium_service@0.8.13+mc1.21.1/net.caffeinemc.mods.sodium.service.SodiumWorkarounds.bootstrap(SodiumWorkarounds.java:19)
+	at MC-BOOTSTRAP/fml_loader@4.0.45/net.neoforged.fml.loading.ImmediateWindowHandler.lambda$load$2(ImmediateWindowHandler.java:47)
+	at java.base/java.util.stream.ForEachOps$ForEachOp$OfRef.accept(Unknown Source)
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(Unknown Source)
+	at cpw.mods.bootstraplauncher@2.0.2/cpw.mods.bootstraplauncher.BootstrapLauncher.main(BootstrapLauncher.java:69)
+Caused by: java.lang.ClassNotFoundException: org.lwjgl.Version
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(Unknown Source)
+	at java.base/java.lang.ClassLoader.loadClass(Unknown Source)
+[m2026-12-25T02:49:26.296Z	WARN	mc-server-runner	Minecraft server failed. Inspect logs above for errors that indicate cause. DO NOT report this line as an error.	{"exitCode": 1}
+2026-12-25T02:49:26.297Z	INFO	mc-server-runner	Done
+[init] Running as uid=1000 gid=1000 with /data as 'drwxr-xr-x+ 1 1000 1000 384 Dec 25 02:49 /data'
+Exception in thread "main" java.lang.NoClassDefFoundError: org/lwjgl/Version
+	at LAYER SERVICE/sodium_service@0.8.13+mc1.21.1/net.caffeinemc.mods.sodium.client.compatibility.checks.PreLaunchChecks.isUsingKnownCompatibleLwjglVersion(PreLaunchChecks.java:136)
+	at LAYER SERVICE/sodium_service@0.8.13+mc1.21.1/net.caffeinemc.mods.sodium.client.compatibility.checks.PreLaunchChecks.checkLwjglRuntimeVersion(PreLaunchChecks.java:30)
+	at LAYER SERVICE/sodium_service@0.8.13+mc1.21.1/net.caffeinemc.mods.sodium.client.compatibility.checks.PreLaunchChecks.checkEnvironment(PreLaunchChecks.java:25)
+[m2026-12-25T02:49:30.909Z	WARN	mc-server-runner	Minecraft server failed. Inspect logs above for errors that indicate cause. DO NOT report this line as an error.	{"exitCode": 1}
+2026-12-25T02:49:30.910Z	INFO	mc-server-runner	Done

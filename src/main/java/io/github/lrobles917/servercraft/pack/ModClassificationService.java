@@ -28,9 +28,9 @@ import io.github.lrobles917.servercraft.json.JsonWriter;
  * slugs. The owner can override or extend the list with a {@code mod-sides.json} in
  * ServerCraft's config folder; it wins over the built-in one, mod by mod.
  *
- * <p>A mod no list mentions is never guessed: it comes back in
- * {@link ModClassification#unknownMods()} so the owner can be asked. The setup screen
- * asks, and {@link #saveOwnerSides} keeps the answers in the owner's file (#23).
+ * <p>A mod no list mentions comes back in {@link ModClassification#unknownMods()}.
+ * {@link ModSideSuggestionService} suggests a side for it and the owner confirms (#43);
+ * {@link #saveOwnerSides} keeps the answers in the owner's file (#23).
  */
 public final class ModClassificationService implements Service {
 
@@ -80,6 +80,9 @@ public final class ModClassificationService implements Service {
      */
     public OperationResult<Void> saveOwnerSides(final Map<Integer, ModSide> sidesByProjectId) {
         Objects.requireNonNull(sidesByProjectId, "sidesByProjectId");
+        if (sidesByProjectId.isEmpty()) {
+            return OperationResult.success(null);
+        }
         if (ownerOverrideFile.isEmpty()) {
             return OperationResult.failure(UserFacingError.fromUnexpectedThrowable(
                     new IllegalStateException("there is no owner's mod-side list to save to")));
@@ -126,8 +129,26 @@ public final class ModClassificationService implements Service {
         return OperationResult.success(new ModClassification(knownMods, unknownMods));
     }
 
+    /**
+     * @param configDirectory ServerCraft's config folder
+     * @return the service the app uses, with the owner's answers from there
+     */
+    public static ModClassificationService createForConfigDirectory(final Path configDirectory) {
+        return new ModClassificationService(Optional.of(configDirectory.resolve(OWNER_SIDES_FILE_NAME)));
+    }
+
     private OperationResult<Map<Integer, ModSide>> loadSides() {
-        final Map<Integer, ModSide> sides = new LinkedHashMap<>();
+        return loadBuiltInSides().flatMap(builtInSides -> loadOwnerSides().map(ownerSides -> {
+            final Map<Integer, ModSide> sides = new LinkedHashMap<>(builtInSides);
+            sides.putAll(ownerSides);
+            return sides;
+        }));
+    }
+
+    /**
+     * @return the sides ServerCraft itself knows, by project ID; or a readable error
+     */
+    public OperationResult<Map<Integer, ModSide>> loadBuiltInSides() {
         try (InputStream resourceStream = getClass().getResourceAsStream(SIDES_RESOURCE_NAME)) {
             if (resourceStream == null) {
                 return OperationResult.failure(new UserFacingError(
@@ -137,31 +158,26 @@ public final class ModClassificationService implements Service {
                         "Reinstall ServerCraft; mod-sides.json ships with it."));
             }
             final String builtInText = new String(resourceStream.readAllBytes(), StandardCharsets.UTF_8);
-            final OperationResult<Map<Integer, ModSide>> builtInSides =
-                    parseSides(builtInText, "the built-in mod-side list");
-            if (builtInSides.isFailure()) {
-                return builtInSides;
-            }
-            sides.putAll(builtInSides.getValue());
+            return parseSides(builtInText, "the built-in mod-side list");
         } catch (final IOException | SecurityException resourceException) {
             return OperationResult.failure(UserFacingError.fromUnexpectedThrowable(resourceException));
         }
-        if (ownerOverrideFile.isPresent()) {
-            final Path overridePath = ownerOverrideFile.get();
-            try {
-                if (Files.isRegularFile(overridePath)) {
-                    final OperationResult<Map<Integer, ModSide>> overrideSides =
-                            parseSides(Files.readString(overridePath), overridePath.toString());
-                    if (overrideSides.isFailure()) {
-                        return overrideSides;
-                    }
-                    sides.putAll(overrideSides.getValue());
-                }
-            } catch (final IOException | SecurityException overrideException) {
-                return OperationResult.failure(UserFacingError.fromUnexpectedThrowable(overrideException));
+    }
+
+    /**
+     * @return the sides the owner chose, by project ID; empty when there are none yet; or a
+     *         readable error
+     */
+    public OperationResult<Map<Integer, ModSide>> loadOwnerSides() {
+        try {
+            if (ownerOverrideFile.isEmpty() || !Files.isRegularFile(ownerOverrideFile.get())) {
+                return OperationResult.success(Map.of());
             }
+            final Path overridePath = ownerOverrideFile.get();
+            return parseSides(Files.readString(overridePath), overridePath.toString());
+        } catch (final IOException | SecurityException overrideException) {
+            return OperationResult.failure(UserFacingError.fromUnexpectedThrowable(overrideException));
         }
-        return OperationResult.success(sides);
     }
 
     private static OperationResult<Map<Integer, ModSide>> parseSides(

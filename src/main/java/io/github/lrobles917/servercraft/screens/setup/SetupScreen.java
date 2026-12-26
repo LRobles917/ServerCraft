@@ -14,6 +14,7 @@ import io.github.lrobles917.servercraft.core.ErrorReporter;
 import io.github.lrobles917.servercraft.core.OperationResult;
 import io.github.lrobles917.servercraft.core.Screen;
 import io.github.lrobles917.servercraft.core.UserFacingError;
+import io.github.lrobles917.servercraft.pack.ModReview;
 import io.github.lrobles917.servercraft.pack.ModSide;
 import io.github.lrobles917.servercraft.pack.PackDefinition;
 import io.github.lrobles917.servercraft.paths.AppPathsService;
@@ -21,7 +22,7 @@ import io.github.lrobles917.servercraft.profile.ServerProfile;
 import io.github.lrobles917.servercraft.settings.ServerSettings;
 import io.github.lrobles917.servercraft.settings.TunnelAddresses;
 import io.github.lrobles917.servercraft.settings.WorldType;
-import io.github.lrobles917.servercraft.ui.ModSidesDialog;
+import io.github.lrobles917.servercraft.ui.ModReviewDialog;
 import io.github.lrobles917.servercraft.ui.ThemeSwitcher;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -89,6 +90,8 @@ public final class SetupScreen extends Screen {
     private final Label packCheckLabel = new Label();
     private final VBox worldTypeBox = new VBox();
     private final Button saveButton = new Button("Save and continue");
+    private final Label savingLabel = new Label();
+    private final StackPane formPane = new StackPane();
     private PackControl packControl;
     private WorldTypeControl worldTypeControl;
     /** The pack the form is filled in for, so its world types and default name follow the choice. */
@@ -167,7 +170,10 @@ public final class SetupScreen extends Screen {
         saveButton.getStyleClass().add("primary-button");
         saveButton.setDefaultButton(true);
         saveButton.setOnAction(ignoredEvent -> saveSetup(currentSettings));
-        final HBox footerColumn = new HBox(10);
+        savingLabel.getStyleClass().add("field-note");
+        final Region footerSpacer = new Region();
+        HBox.setHgrow(footerSpacer, Priority.ALWAYS);
+        final HBox footerColumn = new HBox(10, savingLabel, footerSpacer);
         if (target.kind() != SetupTarget.Kind.FIRST_SERVER) {
             saveButton.setText(target.kind() == SetupTarget.Kind.NEW_SERVER ? "Add the server" : "Save");
             final Button cancelButton = new Button("Cancel");
@@ -213,11 +219,11 @@ public final class SetupScreen extends Screen {
         columnBox.getStyleClass().add("setup-column");
         columnBox.setMaxWidth(640);
 
-        final StackPane centeringPane = new StackPane(columnBox);
-        centeringPane.setAlignment(Pos.TOP_CENTER);
-        centeringPane.getStyleClass().add("screen-root");
+        formPane.getChildren().setAll(columnBox);
+        formPane.setAlignment(Pos.TOP_CENTER);
+        formPane.getStyleClass().add("screen-root");
 
-        final ScrollPane scrollPane = new ScrollPane(centeringPane);
+        final ScrollPane scrollPane = new ScrollPane(formPane);
         scrollPane.setFitToWidth(true);
         scrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         scrollPane.getStyleClass().add("setup-scroll");
@@ -325,7 +331,7 @@ public final class SetupScreen extends Screen {
     /** Lists the shown pack's world types, on the server's own when it is still the server's pack. */
     private void showWorldTypes(final ServerProfile server) {
         final List<WorldType> offeredTypes = shownPack.getOfferedWorldTypes();
-        final boolean isServersPack = shownPack.packProjectId() == server.getPackDefinition().packProjectId();
+        final boolean isServersPack = shownPack.isSamePackAs(server.getPackDefinition());
         worldTypeControl = new WorldTypeControl(
                 offeredTypes, isServersPack ? server.settings().worldType() : offeredTypes.getFirst());
         worldTypeBox.getChildren().setAll(worldTypeControl.getRootNode());
@@ -428,7 +434,7 @@ public final class SetupScreen extends Screen {
     private void showPack(final ServerProfile server, final PackDefinition chosenPack) {
         final PackDefinition previousPack = shownPack;
         shownPack = chosenPack;
-        if (previousPack.packProjectId() == chosenPack.packProjectId()) {
+        if (previousPack.isSamePackAs(chosenPack)) {
             return;
         }
         // A name the owner typed stays; the one made from the pack's name follows the pack.
@@ -522,50 +528,73 @@ public final class SetupScreen extends Screen {
         final boolean removePlayitKey = removePlayitKeyCheckBox.isSelected();
         final TunnelAddresses tunnelAddresses = new TunnelAddresses(
                 Optional.of(gameTunnelField.getText()), Optional.of(voiceTunnelField.getText()));
-        askAboutUnknownMods(instanceDirectory, () -> backgroundTaskRunner.runInBackground(
-                () -> setupService.saveSetup(serverName, new ServerSettings(
-                        instanceDirectory,
-                        currentSettings.memoryGigabytes(),
-                        worldTypeResult.getValue(),
-                        gamePort.getAsInt(),
-                        voicePort.getAsInt(),
-                        motdText,
-                        whitelistedPlayers,
-                        operators,
-                        currentSettings.difficulty(),
-                        currentSettings.viewDistance(),
-                        tunnelAddresses), apiKey, playitKey, removePlayitKey),
-                saveResult -> {
-                    if (saveResult.isFailure()) {
-                        errorReporter.reportError(saveResult.getError());
-                        return;
-                    }
-                    onSaved.accept(saveResult.getValue());
-                }));
+        final ServerSettings chosenSettings = new ServerSettings(
+                instanceDirectory,
+                currentSettings.memoryGigabytes(),
+                worldTypeResult.getValue(),
+                gamePort.getAsInt(),
+                voicePort.getAsInt(),
+                motdText,
+                whitelistedPlayers,
+                operators,
+                currentSettings.difficulty(),
+                currentSettings.viewDistance(),
+                tunnelAddresses);
+        reviewMods(instanceDirectory, confirmedSides -> {
+            setSaving(confirmedSides.isEmpty() ? "Saving\u2026" : "Building the server files\u2026");
+            backgroundTaskRunner.runInBackground(
+                    () -> setupService.saveSetup(
+                            serverName, chosenSettings, apiKey, playitKey, removePlayitKey, confirmedSides),
+                    saveResult -> {
+                        setSaving("");
+                        if (saveResult.isFailure()) {
+                            errorReporter.reportError(saveResult.getError());
+                            return;
+                        }
+                        onSaved.accept(saveResult.getValue());
+                    });
+        });
+    }
+
+    /** Building a big pack's server files takes a while, and saving twice would do it twice. */
+    private void setSaving(final String savingText) {
+        savingLabel.setText(savingText);
+        saveButton.setDisable(!savingText.isEmpty());
+        formPane.setDisable(!savingText.isEmpty());
     }
 
     /**
-     * Asks about added mods ServerCraft doesn't know, remembers the answers, then goes on.
-     * Cancelling stops there, with nothing saved.
+     * Shows the mods the owner has to look over, if any, then goes on with the sides they
+     * confirmed for a build. Cancelling stops there, with nothing saved.
      */
-    private void askAboutUnknownMods(final Optional<Path> instanceDirectory, final Runnable continueSaving) {
+    private void reviewMods(
+            final Optional<Path> instanceDirectory, final Consumer<Map<Integer, ModSide>> continueSaving) {
+        setSaving("Checking the mods\u2026");
         backgroundTaskRunner.runInBackground(
-                () -> setupService.findUnknownMods(instanceDirectory),
-                unknownModsResult -> {
-                    if (unknownModsResult.isFailure()) {
-                        errorReporter.reportError(unknownModsResult.getError());
+                () -> setupService.findModsToReview(instanceDirectory),
+                reviewResult -> {
+                    setSaving("");
+                    if (reviewResult.isFailure()) {
+                        errorReporter.reportError(reviewResult.getError());
                         return;
                     }
-                    if (unknownModsResult.getValue().isEmpty()) {
-                        continueSaving.run();
+                    final ModReview review = reviewResult.getValue();
+                    if (review.suggestions().isEmpty()) {
+                        continueSaving.accept(Map.of());
                         return;
                     }
-                    new ModSidesDialog(
-                            unknownModsResult.getValue(),
-                            setupService.getOwnerModSidesFile(),
+                    new ModReviewDialog(review,
+                            review.isForBuild() ? "Build the server files" : "Save and continue",
+                            Optional.empty(),
                             motdField.getScene().getWindow())
                             .showAndWait()
-                            .ifPresent(chosenSides -> saveModSides(chosenSides, continueSaving));
+                            .ifPresent(answer -> {
+                                if (review.isForBuild()) {
+                                    continueSaving.accept(answer.sidesByProjectId());
+                                } else {
+                                    saveModSides(answer.sidesByProjectId(), () -> continueSaving.accept(Map.of()));
+                                }
+                            });
                 });
     }
 
